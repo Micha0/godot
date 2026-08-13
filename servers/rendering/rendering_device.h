@@ -345,6 +345,11 @@ public:
 
 		RDD::TextureID driver_id;
 
+		// HV carry-patch: set by the disposal DETECTOR when this texture is freed
+		// while the render graph still referenced it. Carried into the quarantine so
+		// the eventual VkImage destruction can be logged/flushed (the crash point).
+		bool hv_in_use_when_freed = false;
+
 		TextureType type = TEXTURE_TYPE_MAX;
 		DataFormat format = DATA_FORMAT_MAX;
 		TextureSamples samples = TEXTURE_SAMPLES_MAX;
@@ -1858,8 +1863,33 @@ private:
 	// process something on the background).
 	uint32_t frames_pending_resources_for_processing = 0u;
 
+	// HV carry-patch: texture-disposal quarantine. The per-frame deferral
+	// (textures_to_dispose_of) destroys a texture's VkImage once the FREE frame's
+	// GPU work completes — but a render binding (e.g. a decal-atlas source texture)
+	// can keep referencing a just-freed texture for a few more frames, so the
+	// VkImage gets destroyed while still bound -> driver crash. We hold disposed
+	// textures in a quarantine for extra fence-guarded frames before the real free,
+	// so any lingering reference clears first. Fixes the destroyed-VkImage race.
+	struct QuarantinedTexture {
+		Texture texture;
+		uint32_t frames_left = 0;
+	};
+	List<QuarantinedTexture> textures_in_quarantine;
+	// Hold window (frames). Read once from the "rendering/textures/texture_quarantine_
+	// frames" project setting at init so it's tunable WITHOUT an engine rebuild;
+	// default 180. See _init_texture_quarantine_setting().
+	uint32_t texture_quarantine_frames = 180;
+	bool texture_quarantine_enabled = true;
+	void _init_texture_quarantine_setting();
+	void _process_texture_quarantine(bool p_flush_all);
+	void _hv_dump_churn_texture(RID p_id, Texture *p_texture, int p_idx); // PNG of an in-use-when-freed texture
+
 public:
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
+	// HV carry-patch: texture-disposal quarantine controls.
+	void set_texture_quarantine_enabled(bool p_enabled);
+	bool is_texture_quarantine_enabled() const;
+	void texture_quarantine_purge(); // force-destroy all quarantined textures now (stalls the GPU first)
 
 private:
 	void _free_pending_resources(int p_frame);

@@ -84,6 +84,22 @@ RID World3D::get_scenario() const {
 	return scenario;
 }
 
+void World3D::set_angular_velocity(const Vector3 &p_omega) {
+	frame_angular_velocity = p_omega;
+}
+
+Vector3 World3D::get_angular_velocity() const {
+	return frame_angular_velocity;
+}
+
+void World3D::set_frame_center(const Vector3 &p_center) {
+	frame_center = p_center;
+}
+
+Vector3 World3D::get_frame_center() const {
+	return frame_center;
+}
+
 void World3D::set_environment(const Ref<Environment> &p_environment) {
 	if (environment == p_environment) {
 		return;
@@ -160,6 +176,10 @@ void World3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_navigation_map"), &World3D::get_navigation_map);
 #endif // NAVIGATION_3D_DISABLED
 	ClassDB::bind_method(D_METHOD("get_scenario"), &World3D::get_scenario);
+	ClassDB::bind_method(D_METHOD("set_angular_velocity", "angular_velocity"), &World3D::set_angular_velocity);
+	ClassDB::bind_method(D_METHOD("get_angular_velocity"), &World3D::get_angular_velocity);
+	ClassDB::bind_method(D_METHOD("set_frame_center", "frame_center"), &World3D::set_frame_center);
+	ClassDB::bind_method(D_METHOD("get_frame_center"), &World3D::get_frame_center);
 	ClassDB::bind_method(D_METHOD("set_environment", "env"), &World3D::set_environment);
 	ClassDB::bind_method(D_METHOD("get_environment"), &World3D::get_environment);
 	ClassDB::bind_method(D_METHOD("set_fallback_environment", "env"), &World3D::set_fallback_environment);
@@ -177,6 +197,8 @@ void World3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::RID, "navigation_map", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_navigation_map");
 #endif // NAVIGATION_3D_DISABLED
 	ADD_PROPERTY(PropertyInfo(Variant::RID, "scenario", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_scenario");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "angular_velocity"), "set_angular_velocity", "get_angular_velocity");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "frame_center"), "set_frame_center", "get_frame_center");
 #ifndef PHYSICS_3D_DISABLED
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "direct_space_state", PROPERTY_HINT_RESOURCE_TYPE, PhysicsDirectSpaceState3D::get_class_static(), PROPERTY_USAGE_NONE), "", "get_direct_space_state");
 #endif // PHYSICS_3D_DISABLED

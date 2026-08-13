@@ -75,7 +75,7 @@ void CollisionObject3D::_notification(int p_what) {
 			}
 
 			if (!disabled || (disable_mode != DISABLE_MODE_REMOVE)) {
-				Ref<World3D> world_ref = get_world_3d();
+				Ref<World3D> world_ref = get_physics_world_3d(); // Hard Vacuum: bind to the physics island, if any
 				ERR_FAIL_COND(world_ref.is_null());
 				RID space = world_ref->get_space();
 				if (area) {
@@ -272,7 +272,7 @@ void CollisionObject3D::_apply_enabled() {
 	switch (disable_mode) {
 		case DISABLE_MODE_REMOVE: {
 			if (is_inside_tree()) {
-				RID space = get_world_3d()->get_space();
+				RID space = get_physics_world_3d()->get_space(); // Hard Vacuum: physics island space
 				if (area) {
 					PhysicsServer3D::get_singleton()->area_set_space(rid, space);
 				} else {

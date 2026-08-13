@@ -2501,13 +2501,35 @@ void PackedScene::reload_from_file() {
 }
 
 bool PackedScene::can_instantiate() const {
+	if (instantiation_override.is_valid()) {
+		return true;
+	}
 	return state->can_instantiate();
+}
+
+void PackedScene::set_instantiation_override(const Callable &p_override) {
+	instantiation_override = p_override;
+}
+
+Callable PackedScene::get_instantiation_override() const {
+	return instantiation_override;
 }
 
 Node *PackedScene::instantiate(GenEditState p_edit_state) const {
 #ifndef TOOLS_ENABLED
 	ERR_FAIL_COND_V_MSG(p_edit_state != GEN_EDIT_STATE_DISABLED, nullptr, "Edit state is only for editors, does not work without tools compiled.");
 #endif
+
+	if (instantiation_override.is_valid()) {
+		Variant result = instantiation_override.call();
+		Node *factory_scene = Object::cast_to<Node>(result.get_validated_object());
+		ERR_FAIL_NULL_V_MSG(factory_scene, nullptr, vformat("gdlang scene factory for '%s' did not return a Node.", get_path()));
+		if (!is_built_in()) {
+			factory_scene->set_scene_file_path(get_path());
+		}
+		factory_scene->notification(Node::NOTIFICATION_SCENE_INSTANTIATED);
+		return factory_scene;
+	}
 
 	Node *s = state->instantiate((SceneState::GenEditState)p_edit_state);
 	if (!s) {

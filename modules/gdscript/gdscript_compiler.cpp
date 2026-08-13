@@ -37,6 +37,7 @@
 #include "gdscript_utility_functions.h"
 
 #include "core/config/engine.h"
+#include "core/debugger/script_profile_dump.h"
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
@@ -2464,7 +2465,7 @@ GDScriptFunction *GDScriptCompiler::_parse_function(Error &r_error, GDScript *p_
 	}
 
 #ifdef DEBUG_ENABLED
-	if (EngineDebugger::is_active()) {
+	if (EngineDebugger::is_active() || ScriptProfileDump::is_active()) {
 		String signature;
 		// Path.
 		if (!p_script->get_script_path().is_empty()) {
@@ -2632,7 +2633,7 @@ GDScriptFunction *GDScriptCompiler::_make_static_initializer(Error &r_error, GDS
 	}
 
 #ifdef DEBUG_ENABLED
-	if (EngineDebugger::is_active()) {
+	if (EngineDebugger::is_active() || ScriptProfileDump::is_active()) {
 		String signature;
 		// Path.
 		if (!p_script->get_script_path().is_empty()) {

@@ -95,6 +95,8 @@ private:
 		}
 
 		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {
+			// HV carry-patch (godot#103879): pipelines now compile synchronously (see
+			// compile_pipeline), so compilation_tasks is always empty and this never runs.
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
 		}
 	}
@@ -110,18 +112,20 @@ public:
 	void compile_pipeline(const Key &p_key, uint32_t p_key_hash, RSE::PipelineSource p_source, bool p_high_priority) {
 		DEV_ASSERT((creation_object != nullptr) && (creation_function != nullptr) && "Creation object and function was not set before attempting to compile a pipeline.");
 
-		MutexLock local_lock(local_mutex);
-		if (compilation_set.has(p_key_hash)) {
-			// Check if the pipeline was already submitted.
-			return;
-		}
+		{
+			MutexLock local_lock(local_mutex);
+			if (compilation_set.has(p_key_hash)) {
+				// Check if the pipeline was already submitted.
+				return;
+			}
 
-		// Record the pipeline as submitted, a task can't be started for it again.
-		compilation_set.insert(p_key_hash);
+			// Record the pipeline as submitted, a task can't be started for it again.
+			compilation_set.insert(p_key_hash);
 
-		if (compilations_mutex != nullptr) {
-			MutexLock compilations_lock(*compilations_mutex);
-			compilations[p_source]++;
+			if (compilations_mutex != nullptr) {
+				MutexLock compilations_lock(*compilations_mutex);
+				compilations[p_source]++;
+			}
 		}
 
 #if PRINT_PIPELINE_COMPILATION_KEYS
@@ -147,9 +151,15 @@ public:
 		print_line("HASH:", p_key_hash, "SOURCE:", source_name);
 #endif
 
-		// Queue a background compilation task.
-		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(creation_object, creation_function, p_key, p_high_priority, "PipelineCompilation");
-		compilation_tasks.insert(p_key_hash, task_id);
+		// HV carry-patch (godot#103879): compile the pipeline SYNCHRONOUSLY (outside local_mutex)
+		// instead of dispatching to a WorkerThreadPool. The async path blocks in
+		// wait_for_task_completion, whose collaborative wait (_lock_unlockable_mutexes) can acquire
+		// GDScriptCache::mutex and deadlock against concurrent GDScript compilation. A direct inline
+		// call has no task and no wait, so the cycle cannot form. No task is recorded, so
+		// wait_for_pipeline() / _wait_for_all_pipelines() find nothing to wait on. (Costs some
+		// first-draw stutter — the pre-4.1 synchronous behaviour.)
+		(void)p_high_priority;
+		(creation_object->*creation_function)(p_key);
 	}
 
 	void wait_for_pipeline(uint32_t p_key_hash) {
@@ -171,6 +181,7 @@ public:
 		}
 
 		if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
+			// HV carry-patch (godot#103879): pipelines compile synchronously now — dead path.
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);
 		}
 	}

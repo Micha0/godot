@@ -33,6 +33,8 @@
 #include "core/config/engine.h"
 #include "core/object/class_db.h"
 
+#include "scene/resources/3d/world_3d.h" // Hard Vacuum rotating-frame (World3D::get_angular_velocity)
+
 #ifndef DISABLE_DEPRECATED
 #include "servers/physics_3d/physics_server_3d_extension.h"
 #endif
@@ -52,6 +54,23 @@ bool CharacterBody3D::move_and_slide() {
 
 	Transform3D gt = get_global_transform();
 	previous_position = gt.origin;
+
+	// Hard Vacuum rotating-frame fictitious forces: if this body's World3D carries an angular velocity, apply
+	// centrifugal (−ω×(ω×r)) + Coriolis (−2ω×v) to the velocity BEFORE the slide, so a co-rotating station's
+	// crew (or a rotating-surface walker) feels artificial gravity + Coriolis with zero game-side force code.
+	// ω=0 ⇒ inert (ordinary inertial world). r is measured from the world's frame_center.
+	{
+		Ref<World3D> hv_world = get_physics_world_3d(); // the rotating frame is the body's physics island
+		if (hv_world.is_valid()) {
+			const Vector3 hv_omega = hv_world->get_angular_velocity();
+			if (!hv_omega.is_zero_approx()) {
+				const Vector3 hv_r = gt.origin - hv_world->get_frame_center();
+				const Vector3 hv_coriolis = hv_omega.cross(velocity) * -2.0;
+				const Vector3 hv_centrifugal = hv_omega.cross(hv_omega.cross(hv_r)) * -1.0;
+				velocity += (hv_coriolis + hv_centrifugal) * delta;
+			}
+		}
+	}
 
 	Vector3 current_platform_velocity = platform_velocity;
 

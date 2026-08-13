@@ -79,7 +79,14 @@ class AudioStreamGeneratorPlayback : public AudioStreamPlaybackResampled {
 	int skips;
 	bool active;
 	float mixed;
-	AudioStreamGenerator *generator = nullptr;
+	// HV carry-patch: OWN the generator via Ref, not a raw pointer. The AudioServer
+	// keeps this playback alive (Ref) while mixing on the audio thread, but freeing the
+	// AudioStreamPlayer on the main thread dropped the stream's Ref and deleted the
+	// generator out from under a concurrent mix → heap-use-after-free in _get_target_rate
+	// (ASAN-confirmed, ship-audio teardown during a dock collision). Owning it here keeps
+	// the generator alive as long as the playback exists. No cycle: the generator never
+	// holds the playback.
+	Ref<AudioStreamGenerator> generator;
 
 protected:
 	virtual int _mix_internal(AudioFrame *p_buffer, int p_frames) override;

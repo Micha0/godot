@@ -1087,6 +1087,28 @@ Ref<World3D> Node3D::get_world_3d() const {
 	return data.viewport->find_world_3d();
 }
 
+// Hard Vacuum physics-island resolution. A node can declare a detached physics World3D that its whole subtree
+// simulates in (a ship/station's co-rotating interior, or the macro contact world). Physics bodies bind their
+// space to get_physics_world_3d(); rendering keeps using get_world_3d() (the viewport world), so a body can be
+// simulated in a de-spun island while its mesh renders in the spinning main world.
+void Node3D::set_physics_world_3d(const Ref<World3D> &p_world) {
+	physics_world_override = p_world;
+}
+
+Ref<World3D> Node3D::get_own_physics_world_3d() const {
+	return physics_world_override;
+}
+
+Ref<World3D> Node3D::get_physics_world_3d() const {
+	for (const Node *n = this; n != nullptr; n = n->get_parent()) {
+		const Node3D *n3d = Object::cast_to<Node3D>(n);
+		if (n3d != nullptr && n3d->physics_world_override.is_valid()) {
+			return n3d->physics_world_override;
+		}
+	}
+	return get_world_3d();
+}
+
 void Node3D::_propagate_visibility_changed() {
 	notification(NOTIFICATION_VISIBILITY_CHANGED);
 	emit_signal(SceneStringName(visibility_changed));
@@ -1468,6 +1490,9 @@ void Node3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_disable_scale", "disable"), &Node3D::set_disable_scale);
 	ClassDB::bind_method(D_METHOD("is_scale_disabled"), &Node3D::is_scale_disabled);
 	ClassDB::bind_method(D_METHOD("get_world_3d"), &Node3D::get_world_3d);
+	ClassDB::bind_method(D_METHOD("set_physics_world_3d", "world"), &Node3D::set_physics_world_3d);
+	ClassDB::bind_method(D_METHOD("get_own_physics_world_3d"), &Node3D::get_own_physics_world_3d);
+	ClassDB::bind_method(D_METHOD("get_physics_world_3d"), &Node3D::get_physics_world_3d);
 
 	ClassDB::bind_method(D_METHOD("force_update_transform"), &Node3D::force_update_transform);
 

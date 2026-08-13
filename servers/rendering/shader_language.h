@@ -563,6 +563,11 @@ public:
 		FlowOperation flow_op = FLOW_OP_IF;
 		Vector<Node *> expressions;
 		Vector<BlockNode *> blocks;
+		// HV: control-flow attributes written as [[dont_unroll]] etc. before a for/while/if.
+		// Emitted verbatim into the generated GLSL (GL_EXT_control_flow_attributes) so authors
+		// can steer SPIR-V loop control — chiefly to stop the driver unrolling heavy loops, which
+		// otherwise blows pipeline compile time up to minutes (see godot#99964 / #102480).
+		Vector<String> attributes;
 
 		ControlFlowNode() :
 				Node(NODE_TYPE_CONTROL_FLOW) {}

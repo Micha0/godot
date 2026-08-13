@@ -35,6 +35,7 @@
 #include "core/core_globals.h"
 #include "core/crypto/crypto.h"
 #include "core/debugger/engine_debugger.h"
+#include "core/debugger/script_profile_dump.h"
 #include "core/extension/extension_api_dump.h"
 #include "core/extension/gdextension_interface_dump.gen.h"
 #include "core/extension/gdextension_interface_header_generator.h"
@@ -294,6 +295,8 @@ static bool validate_extension_api = false;
 static String validate_extension_api_file;
 #endif
 bool profile_gpu = false;
+static String script_profile_out_path;
+static int script_profile_max_funcs = 64;
 
 // Constants.
 
@@ -653,6 +656,8 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--ignore-error-breaks", "If debugger is connected, prevents sending error breakpoints.\n");
 	print_help_option("--profiling", "Enable profiling in the script debugger.\n");
 	print_help_option("--gpu-profile", "Show a GPU profile of the tasks that took the most time during frame rendering.\n");
+	print_help_option("--script-profile-out <path>", "Write per-GDScript-function timings to <path> as JSONL each frame (Hard Vacuum carry-patch).\n");
+	print_help_option("--script-profile-max-funcs <n>", "Maximum top-N functions captured per frame (default 64).\n");
 	print_help_option("--gpu-validation", "Enable graphics API validation layers for debugging.\n");
 #ifdef DEBUG_ENABLED
 	print_help_option("--gpu-abort", "Abort on graphics API usage errors (usually validation layer errors). May help see the problem if your system freezes.\n", CLI_OPTION_AVAILABILITY_TEMPLATE_DEBUG);
@@ -1981,6 +1986,28 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 #endif // TOOLS_ENABLED
 		} else if (arg == "--gpu-profile") {
 			profile_gpu = true;
+		} else if (arg == "--script-profile-out") {
+			// Hard Vacuum carry-patch: dump per-GDScript-function timings
+			// to a JSONL file every frame. No --remote-debug needed.
+			if (N) {
+				script_profile_out_path = N->get();
+				N = N->next();
+				// Arm immediately so the GDScript compiler's signature
+				// pass (gated on is_active()) runs even though we don't
+				// open the file until ScriptServer is up.
+				ScriptProfileDump::arm();
+			} else {
+				OS::get_singleton()->print("Missing path for --script-profile-out, aborting.\n");
+				goto error;
+			}
+		} else if (arg == "--script-profile-max-funcs") {
+			if (N) {
+				script_profile_max_funcs = MAX(1, N->get().to_int());
+				N = N->next();
+			} else {
+				OS::get_singleton()->print("Missing count for --script-profile-max-funcs, aborting.\n");
+				goto error;
+			}
 		} else if (arg == "--disable-crash-handler") {
 			OS::get_singleton()->disable_crash_handler();
 		} else if (arg == "--skip-breakpoints") {
@@ -3895,6 +3922,12 @@ Error Main::setup2(bool p_show_boot_logo) {
 		EngineDebugger::get_singleton()->profiler_enable("scripts", true);
 	}
 
+	// Hard Vacuum carry-patch: file-sink scripts profiler. Independent
+	// of EngineDebugger; works in standalone runs without --remote-debug.
+	if (!script_profile_out_path.is_empty()) {
+		ScriptProfileDump::start(script_profile_out_path, script_profile_max_funcs);
+	}
+
 	if (!project_manager) {
 		// If not running the project manager, and now that the engine is
 		// able to load resources, load the global shader variables.
@@ -5114,6 +5147,9 @@ bool Main::iteration() {
 	if (EngineDebugger::is_active()) {
 		EngineDebugger::get_singleton()->iteration(frame_time, process_ticks, physics_process_ticks, physics_step);
 	}
+	if (ScriptProfileDump::is_active()) {
+		ScriptProfileDump::tick(frame_time, process_ticks, physics_process_ticks, physics_step);
+	}
 
 	frames++;
 	Engine::get_singleton()->_process_frames++;
@@ -5316,6 +5352,7 @@ void Main::cleanup(bool p_force) {
 	uninitialize_modules(MODULE_INITIALIZATION_LEVEL_SERVERS);
 	unregister_server_types();
 
+	ScriptProfileDump::stop();
 	EngineDebugger::deinitialize();
 
 #ifndef XR_DISABLED

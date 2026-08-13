@@ -173,6 +173,11 @@ private:
 
 	NodePath visibility_parent_path;
 
+	// Hard Vacuum: if set, this node + its descendants resolve their PHYSICS space to this detached World3D
+	// (a "physics island" — a ship/station's co-rotating interior, a macro contact world). Rendering is
+	// unaffected (still the viewport world), so a body can be simulated de-spun while its mesh renders spun.
+	Ref<World3D> physics_world_override;
+
 	_FORCE_INLINE_ uint32_t _read_dirty_mask() const { return is_group_processing() ? data.dirty.mt.get() : data.dirty.st; }
 	_FORCE_INLINE_ bool _test_dirty_bits(uint32_t p_bits) const { return (is_group_processing() ? data.dirty.mt.get() : data.dirty.st) & p_bits; }
 	void _replace_dirty_mask(uint32_t p_mask) const;
@@ -242,6 +247,12 @@ public:
 	Node3D *get_parent_node_3d() const;
 
 	Ref<World3D> get_world_3d() const;
+
+	// Hard Vacuum physics-island resolution: the nearest ancestor (incl. self) with a physics_world_override,
+	// else the viewport world. Bodies bind their space to this; CharacterBody3D reads its rotating-frame ω here.
+	void set_physics_world_3d(const Ref<World3D> &p_world);
+	Ref<World3D> get_own_physics_world_3d() const;
+	Ref<World3D> get_physics_world_3d() const;
 
 	void set_position(const Vector3 &p_position);
 

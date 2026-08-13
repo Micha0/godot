@@ -8016,6 +8016,63 @@ Error ShaderLanguage::_parse_block(BlockNode *p_block, const FunctionInfo &p_fun
 		Token next;
 #endif // DEBUG_ENABLED
 
+		// HV: optional control-flow attribute list before a statement, e.g. `[[dont_unroll]] for (...)`.
+		// Whitelisted to GL_EXT_control_flow_attributes and emitted verbatim into GLSL so authors can
+		// stop the driver unrolling heavy loops (godot#99964 / #102480). Attached to the following
+		// for/while/if node; ignored elsewhere.
+		Vector<String> pending_attributes;
+		if (tk.type == TK_BRACKET_OPEN) {
+			TkPos after_first = _get_tkpos();
+			if (_get_token().type == TK_BRACKET_OPEN) {
+				while (true) {
+					Token at = _get_token();
+					if (at.type != TK_IDENTIFIER) {
+						_set_error(RTR("Expected an attribute name inside '[[ ]]'."));
+						return ERR_PARSE_ERROR;
+					}
+					String attr = at.text;
+					Token nx = _get_token();
+					if (nx.type == TK_PARENTHESIS_OPEN) {
+						attr += "(";
+						Token a2 = _get_token();
+						while (a2.type != TK_PARENTHESIS_CLOSE) {
+							if (a2.type == TK_EOF) {
+								_set_error(RTR("Unterminated attribute argument list."));
+								return ERR_PARSE_ERROR;
+							}
+							attr += String(a2.text);
+							a2 = _get_token();
+						}
+						attr += ")";
+						nx = _get_token();
+					}
+					const String base = attr.get_slice("(", 0);
+					if (base != "dont_unroll" && base != "unroll" && base != "loop" && base != "flatten" &&
+							base != "branch" && base != "dependency_infinite" && base != "dependency_length") {
+						_set_error(vformat(RTR("Unsupported control-flow attribute '%s'. Allowed: dont_unroll, unroll, loop, flatten, branch, dependency_infinite, dependency_length(n)."), base));
+						return ERR_PARSE_ERROR;
+					}
+					pending_attributes.push_back(attr);
+					if (nx.type == TK_COMMA) {
+						continue;
+					} else if (nx.type == TK_BRACKET_CLOSE) {
+						if (_get_token().type != TK_BRACKET_CLOSE) {
+							_set_expected_error("]]");
+							return ERR_PARSE_ERROR;
+						}
+						break;
+					} else {
+						_set_expected_error(",", "]]");
+						return ERR_PARSE_ERROR;
+					}
+				}
+				pos = _get_tkpos();
+				tk = _get_token();
+			} else {
+				_set_tkpos(after_first);
+			}
+		}
+
 		if (p_block && p_block->block_type == BlockNode::BLOCK_TYPE_SWITCH) {
 			if (tk.type != TK_CF_CASE && tk.type != TK_CF_DEFAULT && tk.type != TK_CURLY_BRACKET_CLOSE) {
 				_set_error(vformat(RTR("A switch may only contain '%s' and '%s' blocks."), "case", "default"));
@@ -8490,6 +8547,7 @@ Error ShaderLanguage::_parse_block(BlockNode *p_block, const FunctionInfo &p_fun
 			}
 
 			ControlFlowNode *cf = alloc_node<ControlFlowNode>();
+			cf->attributes = pending_attributes; // HV: [[flatten]]/[[branch]] etc.
 			cf->flow_op = FLOW_OP_IF;
 #ifdef DEBUG_ENABLED
 			keyword_completion_context = CF_IF_DECL;
@@ -8800,6 +8858,7 @@ Error ShaderLanguage::_parse_block(BlockNode *p_block, const FunctionInfo &p_fun
 			}
 
 			ControlFlowNode *cf = alloc_node<ControlFlowNode>();
+			cf->attributes = pending_attributes; // HV: [[dont_unroll]] etc.
 			if (is_do) {
 				cf->flow_op = FLOW_OP_DO;
 			} else {
@@ -8846,6 +8905,7 @@ Error ShaderLanguage::_parse_block(BlockNode *p_block, const FunctionInfo &p_fun
 			}
 
 			ControlFlowNode *cf = alloc_node<ControlFlowNode>();
+			cf->attributes = pending_attributes; // HV: [[dont_unroll]] etc.
 			cf->flow_op = FLOW_OP_FOR;
 
 			BlockNode *init_block = alloc_node<BlockNode>();

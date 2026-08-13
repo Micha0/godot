@@ -887,6 +887,9 @@ private:
 public:
 	RenderingDeviceGraph();
 	~RenderingDeviceGraph();
+	// HV carry-patch: expose the per-frame tracking counter so the device can detect
+	// when a texture is freed while it was used in (or very near) the current frame.
+	int64_t get_tracking_frame() const { return tracking_frame; }
 	void initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame);
 	void finalize();
 	void begin();

@@ -36,6 +36,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
+#include "core/io/image.h" // HV: churn-texture PNG dump
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "core/templates/fixed_vector.h"
@@ -7619,6 +7620,44 @@ void RenderingDevice::_free_internal(RID p_id) {
 	// Push everything so it's disposed of next time this frame index is processed (means, it's safe to do it).
 	if (texture_owner.owns(p_id)) {
 		Texture *texture = texture_owner.get_or_null(p_id);
+		// HV carry-patch DETECTOR: warn when a texture is freed while the render
+		// graph used it very recently (it's still being drawn). Freeing in-use
+		// textures churns GPU memory and is exactly what makes the disposal
+		// quarantine necessary — surfacing it lets us fix the churn at the source
+		// (cache/pool the texture). Throttled so it can't spam.
+		if (texture->draw_tracker != nullptr) {
+			int64_t since = draw_graph.get_tracking_frame() - texture->draw_tracker->command_frame;
+			if (since >= 0 && since <= int64_t(frames.size())) {
+				// FLAG it so the quarantine holds the VkImage past the in-flight fences
+				// (the real crash-prevention) — ALWAYS done, silent, zero-cost. This is
+				// the fix; the logging below is just diagnostics.
+				texture->hv_in_use_when_freed = true;
+				// All the chatty diagnostics (per-texture metadata line, pixel dump,
+				// Sentry-captured WARN) are OFF by default — they drowned real logs and
+				// spammed Sentry breadcrumbs once we'd confirmed the quarantine works.
+				// Re-enable on demand with HV_CHURN_DEBUG=1 to hunt a NEW churn source.
+				static const bool hv_churn_verbose = (OS::get_singleton() != nullptr) && OS::get_singleton()->has_environment("HV_CHURN_DEBUG");
+				if (hv_churn_verbose) {
+					print_line(vformat("HV-CHURN: in-use free %dx%d fmt=%d usage=0x%x layers=%d mips=%d type=%d (drawn %d frame(s) ago)",
+							texture->width, texture->height, (int)texture->format, (uint32_t)texture->usage_flags,
+							texture->layers, texture->mipmaps, (int)texture->type, since));
+					// Pixel dump: target NON-SQUARE viewport/RT textures; the square content
+					// faces (cube-readback temporaries) are handled and would starve the budget.
+					static int hv_dump_count = 0;
+					const bool hv_interesting = (texture->width != texture->height) || (texture->width > 1100);
+					if (hv_interesting && hv_dump_count < 16) {
+						_hv_dump_churn_texture(p_id, texture, hv_dump_count);
+						hv_dump_count++;
+					}
+					static int64_t hv_last_warn_frame = -1000;
+					if (int64_t(frames_drawn) - hv_last_warn_frame > 120) {
+						hv_last_warn_frame = int64_t(frames_drawn);
+						WARN_PRINT(vformat("RenderingDevice: a %dx%d texture was freed while still in active GPU use (last drawn %d frame(s) ago). (HV_CHURN_DEBUG on; throttled.)", texture->width, texture->height, since));
+					}
+					fflush(nullptr); // flush so the log survives a crash
+				}
+			}
+		}
 		_check_transfer_worker_texture(texture);
 
 		RDG::ResourceTracker *draw_tracker = texture->draw_tracker;
@@ -7900,6 +7939,106 @@ void RenderingDevice::sync() {
 	local_device_processing = false;
 }
 
+void RenderingDevice::set_texture_quarantine_enabled(bool p_enabled) {
+	texture_quarantine_enabled = p_enabled;
+}
+
+bool RenderingDevice::is_texture_quarantine_enabled() const {
+	return texture_quarantine_enabled;
+}
+
+void RenderingDevice::texture_quarantine_purge() {
+	ERR_RENDER_THREAD_GUARD();
+	// Force-destroy every quarantined texture NOW. Stall first so the GPU is
+	// provably finished with all in-flight work (a held texture may still be bound
+	// by a frame that hasn't completed), then it's safe to destroy.
+	_flush_and_stall_for_all_frames();
+	_process_texture_quarantine(true);
+}
+
+void RenderingDevice::_hv_dump_churn_texture(RID p_id, Texture *p_texture, int p_idx) {
+	// Save the pixels of an in-use-when-freed texture to a PNG so we can SEE which
+	// one it is. RGBA8-family only (others → metadata already logged). The RID is
+	// still valid at the detector call site, so the readback works.
+	// RGBA8-family saves directly; RGBA16F (the usual HDR viewport/RT format) is read
+	// as half-float then convert()ed down to RGBA8 so HDR render targets still dump.
+	Image::Format img_fmt;
+	bool convert_to_rgba8 = false;
+	switch (p_texture->format) {
+		case DATA_FORMAT_R8G8B8A8_UNORM:
+		case DATA_FORMAT_R8G8B8A8_SRGB:
+		case DATA_FORMAT_B8G8R8A8_UNORM:
+		case DATA_FORMAT_B8G8R8A8_SRGB:
+			img_fmt = Image::FORMAT_RGBA8;
+			break;
+		case DATA_FORMAT_R16G16B16A16_SFLOAT:
+			img_fmt = Image::FORMAT_RGBAH;
+			convert_to_rgba8 = true;
+			break;
+		default:
+			print_line(vformat("HV-CHURN: skip dump (format %d unsupported)", (int)p_texture->format));
+			return;
+	}
+	if (!(p_texture->usage_flags & TEXTURE_USAGE_CAN_COPY_FROM_BIT)) {
+		print_line("HV-CHURN: skip dump (texture lacks CAN_COPY_FROM usage)");
+		return;
+	}
+	Vector<uint8_t> data = texture_get_data(p_id, 0);
+	if (data.is_empty()) {
+		print_line("HV-CHURN: dump readback returned no data");
+		return;
+	}
+	Ref<Image> img = Image::create_from_data(p_texture->width, p_texture->height, false, img_fmt, data);
+	if (img.is_null()) {
+		print_line("HV-CHURN: dump image creation failed");
+		return;
+	}
+	if (convert_to_rgba8) {
+		img->convert(Image::FORMAT_RGBA8);
+	}
+	String path = ProjectSettings::get_singleton()->globalize_path(
+			vformat("user://hv_churn_%dx%d_%d.png", p_texture->width, p_texture->height, p_idx));
+	Error err = img->save_png(path);
+	print_line(vformat("HV-CHURN: dumped %dx%d texture -> %s (err %d)", p_texture->width, p_texture->height, path, (int)err));
+}
+
+void RenderingDevice::_process_texture_quarantine(bool p_flush_all) {
+	// HV carry-patch: count down each quarantined texture; when its extra
+	// fence-guarded frames elapse (or on a full flush via purge/shutdown), do the
+	// real VkImage destruction. Decremented once per _free_pending_resources (i.e.
+	// once per frame), so by the time we destroy, that many frame fences have
+	// cleared and any lingering render binding has stopped referencing the image.
+	List<QuarantinedTexture>::Element *E = textures_in_quarantine.front();
+	while (E) {
+		List<QuarantinedTexture>::Element *next = E->next();
+		QuarantinedTexture &q = E->get();
+		if (p_flush_all || q.frames_left == 0) {
+			// HV: log the actual VkImage destruction of a texture that was in-use when
+			// freed — BEFORE and AFTER, flushing each time, so if the driver crashes
+			// inside texture_free the "RELEASING" line survives and the "FREED" line
+			// is absent (confirming the crash is exactly at the quarantine eviction).
+			static const bool hv_churn_verbose = (OS::get_singleton() != nullptr) && OS::get_singleton()->has_environment("HV_CHURN_DEBUG");
+			const bool hv_flagged = q.texture.hv_in_use_when_freed && hv_churn_verbose;
+			if (hv_flagged) {
+				print_line(vformat("HV-CHURN: RELEASING quarantined in-use texture %dx%d (flush_all=%d) — destroying VkImage now",
+						q.texture.width, q.texture.height, (int)p_flush_all));
+				fflush(nullptr);
+			}
+			_texture_free_shared_fallback(&q.texture);
+			texture_memory -= driver->texture_get_allocation_size(q.texture.driver_id);
+			driver->texture_free(q.texture.driver_id);
+			if (hv_flagged) {
+				print_line(vformat("HV-CHURN: FREED quarantined in-use texture %dx%d OK", q.texture.width, q.texture.height));
+				fflush(nullptr);
+			}
+			textures_in_quarantine.erase(E);
+		} else {
+			q.frames_left--;
+		}
+		E = next;
+	}
+}
+
 void RenderingDevice::_free_pending_resources(int p_frame) {
 	// Free in dependency usage order, so nothing weird happens.
 	// Pipelines.
@@ -7994,17 +8133,27 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 		frames[p_frame].framebuffers_to_dispose_of.pop_front();
 	}
 
-	// Textures.
+	// Textures. (HV carry-patch) Instead of destroying the VkImage now, hold it in
+	// a quarantine for extra fence-guarded frames so a render binding that lingers
+	// a few frames past the free can't reference a destroyed image. Drain expired
+	// quarantine entries first. Disable via set_texture_quarantine_enabled(false).
+	_process_texture_quarantine(false);
 	while (frames[p_frame].textures_to_dispose_of.front()) {
 		Texture *texture = &frames[p_frame].textures_to_dispose_of.front()->get();
 		if (texture->bound) {
 			WARN_PRINT("Deleted a texture while it was bound.");
 		}
 
-		_texture_free_shared_fallback(texture);
-
-		texture_memory -= driver->texture_get_allocation_size(texture->driver_id);
-		driver->texture_free(texture->driver_id);
+		if (texture_quarantine_enabled) {
+			QuarantinedTexture q;
+			q.texture = *texture;
+			q.frames_left = texture_quarantine_frames;
+			textures_in_quarantine.push_back(q);
+		} else {
+			_texture_free_shared_fallback(texture);
+			texture_memory -= driver->texture_get_allocation_size(texture->driver_id);
+			driver->texture_free(texture->driver_id);
+		}
 
 		frames[p_frame].textures_to_dispose_of.pop_front();
 	}
@@ -8317,8 +8466,20 @@ void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 	}
 }
 
+void RenderingDevice::_init_texture_quarantine_setting() {
+	// Hard Vacuum: the texture disposal quarantine depth is a project setting so it
+	// can be tuned from project.godot WITHOUT an engine rebuild (default 180 frames).
+	const int frames = GLOBAL_DEF(
+			PropertyInfo(Variant::INT, "rendering/textures/texture_quarantine_frames",
+					PROPERTY_HINT_RANGE, "0,600,1"),
+			180);
+	texture_quarantine_frames = (uint32_t)CLAMP(frames, 0, 100000);
+}
+
 Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServerEnums::WindowID p_main_window) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	_init_texture_quarantine_setting();
 
 	Error err;
 	RenderingContextDriver::SurfaceID main_surface = 0;
@@ -8947,6 +9108,10 @@ void RenderingDevice::finalize() {
 		}
 	}
 
+	// HV carry-patch: flush any textures still in the disposal quarantine (all GPU
+	// work is done at finalize, so it's safe to destroy them now).
+	_process_texture_quarantine(true);
+
 	if (pipeline_cache_enabled) {
 		update_pipeline_cache(true);
 		driver->pipeline_cache_free();
@@ -9188,6 +9353,11 @@ void RenderingDevice::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("raytracing_list_end"), &RenderingDevice::raytracing_list_end);
 
 	ClassDB::bind_method(D_METHOD("free_rid", "rid"), &RenderingDevice::free_rid);
+
+	// HV carry-patch: texture-disposal quarantine controls.
+	ClassDB::bind_method(D_METHOD("set_texture_quarantine_enabled", "enabled"), &RenderingDevice::set_texture_quarantine_enabled);
+	ClassDB::bind_method(D_METHOD("is_texture_quarantine_enabled"), &RenderingDevice::is_texture_quarantine_enabled);
+	ClassDB::bind_method(D_METHOD("texture_quarantine_purge"), &RenderingDevice::texture_quarantine_purge);
 
 	ClassDB::bind_method(D_METHOD("capture_timestamp", "name"), &RenderingDevice::capture_timestamp);
 	ClassDB::bind_method(D_METHOD("get_captured_timestamps_count"), &RenderingDevice::get_captured_timestamps_count);

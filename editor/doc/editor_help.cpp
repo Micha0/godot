@@ -3081,6 +3081,18 @@ void EditorHelp::_gen_doc_thread(void *p_udata) {
 }
 
 void EditorHelp::_gen_extensions_docs() {
+	// A headless `--export-*` run has no help viewer to populate, and this call instantiates EVERY
+	// extension class to read its default property values. That is pointless during an export and a
+	// crash risk for source-free compiled-GDScript extensions (gdlang): bare-instantiating them runs
+	// constructor / _notification code with no valid context and enumerates synthesised method
+	// metadata that DocTools reads unsafely. Skip it while exporting -- the class reference is only
+	// needed by the interactive help viewer, which does not exist here.
+	for (const String &arg : OS::get_singleton()->get_cmdline_args()) {
+		if (arg == "--export-release" || arg == "--export-debug" || arg == "--export-pack" || arg == "--export-patch") {
+			return;
+		}
+	}
+
 	doc->generate((DocTools::GENERATE_FLAG_SKIP_BASIC_TYPES | DocTools::GENERATE_FLAG_EXTENSION_CLASSES_ONLY));
 
 	// Append extra doc data, as it gets overridden by the generation step.

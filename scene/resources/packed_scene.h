@@ -249,6 +249,10 @@ class PackedScene : public Resource {
 
 	Ref<SceneState> state;
 
+	// GDLANG: optional native instantiation override; when valid, instantiate()
+	// calls it instead of walking SceneState. Set by the gdlang scene registry.
+	Callable instantiation_override;
+
 	void _set_bundled_scene(const Dictionary &p_scene);
 	Dictionary _get_bundled_scene() const;
 
@@ -271,6 +275,10 @@ public:
 
 	bool can_instantiate() const;
 	Node *instantiate(GenEditState p_edit_state = GEN_EDIT_STATE_DISABLED) const;
+
+	// GDLANG
+	void set_instantiation_override(const Callable &p_override);
+	Callable get_instantiation_override() const;
 
 	void recreate_state();
 	void replace_state(Ref<SceneState> p_by);

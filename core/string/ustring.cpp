@@ -5340,6 +5340,58 @@ String String::sprintf(const Span<Variant> &values, bool *error) const {
 					in_format = false;
 					break;
 				}
+				case 'e': // Float, scientific notation (lowercase)
+				case 'E': // Float, scientific notation (uppercase)
+				case 'g': // Float, shortest of %e/%f (lowercase)
+				case 'G': { // Float, shortest of %E/%f (uppercase)
+					uint64_t index = (selected_index >= 0 ? selected_index : value_index);
+					if (index >= values.size()) {
+						return "not enough arguments for format string";
+					}
+
+					if (!values[index].is_num()) {
+						return "a number is required";
+					}
+
+					double value = values[index];
+
+					// Rebuild a C printf conversion spec (flags/width/precision) and delegate to snprintf —
+					// the exponent and %g shortest-form rules are libc's job. HV carry-patch 0008; asserted
+					// by tests/format_g_e_smoke.gd. Width/precision clamped so fmt[] can never overflow.
+					const int width = MIN(min_chars, 300);
+					const int prec = MIN(min_decimals, 300);
+					char fmt[24];
+					int fi = 0;
+					fmt[fi++] = '%';
+					if (left_justified) {
+						fmt[fi++] = '-';
+					}
+					if (show_sign) {
+						fmt[fi++] = '+';
+					}
+					if (pad_with_zeros) {
+						fmt[fi++] = '0';
+					}
+					if (width > 0) {
+						fi += snprintf(fmt + fi, sizeof(fmt) - fi, "%d", width);
+					}
+					if (in_decimals) {
+						fi += snprintf(fmt + fi, sizeof(fmt) - fi, ".%d", prec);
+					}
+					fmt[fi++] = (char)c;
+					fmt[fi] = '\0';
+
+					char buf[352];
+					snprintf(buf, sizeof(buf), fmt, value);
+					formatted += String::utf8(buf);
+
+					if (selected_index == -1) {
+						++value_index;
+					}
+					used_args[index] = true;
+					in_format = false;
+					break;
+				}
 				case 'v': { // Vector2/3/4/2i/3i/4i
 					uint64_t index = (selected_index >= 0 ? selected_index : value_index);
 					if (index >= values.size()) {

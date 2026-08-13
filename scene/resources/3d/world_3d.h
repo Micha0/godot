@@ -60,6 +60,12 @@ private:
 
 	HashSet<Camera3D *> cameras;
 
+	// Hard Vacuum rotating-frame: this World3D can be a co-rotating reference frame (a spinning ring station,
+	// a rotating celestial surface). Bodies in it get automatic centrifugal + Coriolis (CharacterBody3D::
+	// move_and_slide). Plain data on the resource; ω=0 ⇒ inert (an ordinary inertial world).
+	Vector3 frame_angular_velocity;
+	Vector3 frame_center;
+
 protected:
 	static void _bind_methods();
 
@@ -74,6 +80,13 @@ public:
 	RID get_navigation_map() const;
 #endif // NAVIGATION_3D_DISABLED
 	RID get_scenario() const;
+
+	// Hard Vacuum rotating-frame: an angular velocity (rad/s) about `frame_center` making this World3D a
+	// co-rotating frame. Set ω to the ring's spin (or a moon's rotation); bodies feel centrifugal + Coriolis.
+	void set_angular_velocity(const Vector3 &p_omega);
+	Vector3 get_angular_velocity() const;
+	void set_frame_center(const Vector3 &p_center);
+	Vector3 get_frame_center() const;
 
 	void set_environment(const Ref<Environment> &p_environment);
 	Ref<Environment> get_environment() const;

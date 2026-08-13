@@ -2,6 +2,9 @@
 
 #version 450
 
+// HV: control-flow attributes for user shader code (see forward_clustered).
+#extension GL_EXT_control_flow_attributes : enable
+
 #VERSION_DEFINES
 
 /* Include half precision types. */
@@ -820,6 +823,9 @@ void main() {
 #[fragment]
 
 #version 450
+
+// HV: control-flow attributes for user shader code (see forward_clustered).
+#extension GL_EXT_control_flow_attributes : enable
 
 #VERSION_DEFINES
 

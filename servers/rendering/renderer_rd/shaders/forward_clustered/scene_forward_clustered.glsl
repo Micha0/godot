@@ -2,6 +2,11 @@
 
 #version 450
 
+// HV: enable control-flow attributes ([[dont_unroll]] etc.) for USER shader code, which is
+// spliced at #GLOBALS/#CODE before the lights_inc that also requests it. Declared here so it is
+// in scope for the whole stage. See gdshader control-flow-attribute passthrough.
+#extension GL_EXT_control_flow_attributes : enable
+
 #VERSION_DEFINES
 
 /* Include half precision types. */
@@ -863,6 +868,11 @@ void main() {
 #[fragment]
 
 #version 450
+
+// HV: enable control-flow attributes ([[dont_unroll]] etc.) for USER shader code, which is
+// spliced at #GLOBALS/#CODE before the lights_inc that also requests it. Declared here so it is
+// in scope for the whole stage. See gdshader control-flow-attribute passthrough.
+#extension GL_EXT_control_flow_attributes : enable
 
 #VERSION_DEFINES
 

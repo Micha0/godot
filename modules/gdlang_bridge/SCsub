@@ -1,0 +1,12 @@
+#!/usr/bin/env python
+
+Import("env")
+Import("env_modules")
+
+env_gdlang_bridge = env_modules.Clone()
+
+# The scene registry/loader work without GDScript; the analyzer bridge needs it.
+sources = ["register_types.cpp", "gdlang_scenes.cpp"]
+if "gdscript" in env.module_list:
+    sources.append("gdlang_bridge.cpp")
+env_gdlang_bridge.add_source_files(env.modules_sources, sources)

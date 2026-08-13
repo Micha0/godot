@@ -71,7 +71,7 @@ float AudioStreamGenerator::_get_target_rate() const {
 Ref<AudioStreamPlayback> AudioStreamGenerator::instantiate_playback() {
 	Ref<AudioStreamGeneratorPlayback> playback;
 	playback.instantiate();
-	playback->generator = this;
+	playback->generator = Ref<AudioStreamGenerator>(this);  // HV carry-patch: own it (see .h)
 	uint32_t target_buffer_size = _get_target_rate() * buffer_len;
 	playback->buffer.resize(Math::nearest_shift(target_buffer_size));
 	playback->buffer.clear();
@@ -239,7 +239,7 @@ void AudioStreamGeneratorPlayback::_bind_methods() {
 }
 
 AudioStreamGeneratorPlayback::AudioStreamGeneratorPlayback() {
-	generator = nullptr;
+	// generator is a Ref now (HV carry-patch) — default-constructed empty, no init needed.
 	skips = 0;
 	active = false;
 	mixed = 0;
