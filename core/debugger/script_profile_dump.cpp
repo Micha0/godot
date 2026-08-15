@@ -73,7 +73,7 @@ void ScriptProfileDump::start(const String &p_path, int p_max_funcs) {
 	}
 	Dictionary header;
 	header["kind"] = "header";
-	header["godot_version"] = String(VERSION_FULL_NAME);
+	header["godot_version"] = String(GODOT_VERSION_FULL_NAME);
 	header["max_funcs"] = g_state->max_funcs;
 	g_state->file->store_line(JSON::stringify(header));
 	print_line(vformat("[script-profile] capturing → %s", p_path));
