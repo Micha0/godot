@@ -89,7 +89,11 @@
 #define RTLD_DEEPBIND 0
 #endif
 
-#ifndef ASAN_ENABLED
+// A sanitizer runtime refuses a dlopen with RTLD_DEEPBIND (its interposed
+// allocator would be bypassed). Upstream drops the flag for ASAN only; TSAN's
+// runtime makes the same refusal, and an instrumented GDExtension has to load
+// into an instrumented engine for either to say anything true. (gdlang carry-patch)
+#if !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
 #define GODOT_DLOPEN_MODE RTLD_NOW | RTLD_DEEPBIND
 #else
 #define GODOT_DLOPEN_MODE RTLD_NOW
