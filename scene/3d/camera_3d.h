@@ -65,6 +65,10 @@ private:
 
 	ProjectionType mode = PROJECTION_PERSPECTIVE;
 
+	// AN OBLIQUE NEAR PLANE, in WORLD space. See `camera_3d.cpp`.
+	bool oblique_near_enabled = false;
+	Plane oblique_near_plane;
+
 	InterpolatedProperty<real_t> fov = 75.0;
 	InterpolatedProperty<real_t> size = 1.0;
 	InterpolatedProperty<Vector2> frustum_offset;
@@ -118,6 +122,7 @@ protected:
 	void _update_camera();
 	virtual void _request_camera_update();
 	void _update_camera_mode();
+	void _update_oblique_near();
 
 	virtual void fti_pump_property() override;
 	virtual void fti_update_servers_property() override;
@@ -161,6 +166,11 @@ public:
 	void set_far(real_t p_far);
 	void set_near(real_t p_near);
 	void set_frustum_offset(Vector2 p_offset);
+
+	void set_oblique_near_enabled(bool p_enable);
+	bool is_oblique_near_enabled() const;
+	void set_oblique_near_plane(const Plane &p_plane);
+	Plane get_oblique_near_plane() const;
 
 	virtual Transform3D get_camera_transform() const;
 	virtual Projection get_camera_projection() const;

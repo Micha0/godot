@@ -1339,12 +1339,12 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 			inst->area_light_gl_cache.clear();
 			inst->reflection_probes_local_transform_cache.clear();
 			inst->reflection_probe_rid_cache.clear();
-			uint64_t current_frame = RSG::rasterizer->get_frame_number();
+			const uint64_t current_pass = scene_light_pass;
 
 			if (inst->paired_omni_light_count) {
 				for (uint32_t j = 0; j < inst->paired_omni_light_count; j++) {
 					RID light_instance = inst->paired_omni_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
+					if (light_storage->light_instance_get_render_pass(light_instance) != current_pass) {
 						continue;
 					}
 					RID light = light_storage->light_instance_get_base_light(light_instance);
@@ -1367,7 +1367,7 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 			if (inst->paired_spot_light_count) {
 				for (uint32_t j = 0; j < inst->paired_spot_light_count; j++) {
 					RID light_instance = inst->paired_spot_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
+					if (light_storage->light_instance_get_render_pass(light_instance) != current_pass) {
 						continue;
 					}
 					RID light = light_storage->light_instance_get_base_light(light_instance);
@@ -1389,7 +1389,7 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 			if (inst->paired_area_light_count) {
 				for (uint32_t j = 0; j < inst->paired_area_light_count; j++) {
 					RID light_instance = inst->paired_area_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
+					if (light_storage->light_instance_get_render_pass(light_instance) != current_pass) {
 						continue;
 					}
 					RID light = light_storage->light_instance_get_base_light(light_instance);
@@ -1889,7 +1889,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 			} break;
 		}
 
-		li->last_pass = RSG::rasterizer->get_frame_number();
+		li->last_pass = scene_light_pass;
 	}
 
 	if (r_omni_light_count) {
@@ -2424,6 +2424,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 	// Assign render data
 	// Use the format from rendererRD
+	scene_light_pass++;
 	RenderDataGLES3 render_data;
 	{
 		render_data.render_buffers = rb;
@@ -2558,6 +2559,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		// If we're rendering right-side up, then we need to change the winding order.
 		glFrontFace(GL_CW);
 	}
+	_mask_prepare(&render_data, rb, flip_y);
 	_render_shadows(&render_data, screen_size);
 
 	_setup_lights(&render_data, true, render_data.directional_light_count, render_data.omni_light_count, render_data.spot_light_count, render_data.area_light_count, render_data.directional_shadow_count);
@@ -2734,6 +2736,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		RasterizerUtilGLES3::clear_depth(0.0);
 		RasterizerUtilGLES3::clear_stencil(0);
 		glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+		_mask_stencil_fill(&render_data, false);
+		_mask_apply_test(&render_data);
+		_mask_apply_scissor(&render_data);
 		// Some desktop GL implementations fall apart when using Multiview with GL_NONE.
 		GLuint db = p_camera_data->view_count > 1 ? GL_COLOR_ATTACHMENT0 : GL_NONE;
 		glDrawBuffers(1, &db);
@@ -2808,6 +2813,12 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		scene_state.enable_gl_depth_draw(true);
 	}
 
+	if (!scene_state.used_depth_prepass) {
+		_mask_stencil_fill(&render_data, true);
+	}
+	_mask_apply_test(&render_data);
+	_mask_apply_scissor(&render_data);
+
 	RENDER_TIMESTAMP("Render Opaque Pass");
 	uint64_t spec_constant_base_flags = 0;
 
@@ -2862,7 +2873,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	_render_list_template<PASS_MODE_COLOR>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_OPAQUE].elements.size());
 
 	scene_state.enable_gl_depth_draw(false);
-	scene_state.enable_gl_stencil_test(false);
+	_mask_apply_test(&render_data);
 
 	if (draw_sky || draw_sky_fog_only) {
 		RENDER_TIMESTAMP("Render Sky");
@@ -2918,6 +2929,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	_render_list_template<PASS_MODE_COLOR_TRANSPARENT>(&render_list_params_alpha, &render_data, 0, render_list[RENDER_LIST_ALPHA].elements.size(), true);
 
 	scene_state.enable_gl_stencil_test(false);
+	scene_state.enable_gl_scissor_test(false);
 
 	if (!flip_y) {
 		// Restore the default winding order.
@@ -2939,6 +2951,206 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	}
 
 	glActiveTexture(GL_TEXTURE0);
+}
+
+// --------------------------------------------------------------------------
+// The render mask
+// --------------------------------------------------------------------------
+// A viewport can be confined to a convex screen polygon (Viewport::render_mask).
+// The use is a portal: a SubViewport renders a far room seen through an opening,
+// and only the opening's pixels are ever composited, so shading the rest of the
+// target is waste. The polygon is the opening's screen hull; the scissor takes
+// the rect around it and the stencil takes the polygon itself.
+//
+// The stencil is filled once per render after the target is cleared, so what is
+// outside the polygon stays the clear colour -- which is what a "was anything
+// drawn here" check expects to find. Materials carrying stencil settings of
+// their own keep them; everything else tests EQUAL 1.
+
+void RasterizerSceneGLES3::_mask_compile() {
+	if (mask_program != 0 || mask_compile_failed) {
+		return;
+	}
+	const bool over_gl = RasterizerUtilGLES3::is_gles_over_gl();
+	const char *vs_src = over_gl
+			? "#version 330\nlayout(location = 0) in vec2 v;\nvoid main() { gl_Position = vec4(v, 0.0, 1.0); }\n"
+			: "#version 300 es\nlayout(location = 0) in vec2 v;\nvoid main() { gl_Position = vec4(v, 0.0, 1.0); }\n";
+	const char *fs_src = over_gl
+			? "#version 330\nout vec4 c;\nvoid main() { c = vec4(0.0); }\n"
+			: "#version 300 es\nprecision mediump float;\nout vec4 c;\nvoid main() { c = vec4(0.0); }\n";
+	GLint ok = 0;
+	GLuint vs = glCreateShader(GL_VERTEX_SHADER);
+	glShaderSource(vs, 1, &vs_src, nullptr);
+	glCompileShader(vs);
+	glGetShaderiv(vs, GL_COMPILE_STATUS, &ok);
+	if (!ok) {
+		glDeleteShader(vs);
+		mask_compile_failed = true;
+		ERR_PRINT("Render mask: the stencil vertex shader failed to compile; masks will be ignored.");
+		return;
+	}
+	GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
+	glShaderSource(fs, 1, &fs_src, nullptr);
+	glCompileShader(fs);
+	glGetShaderiv(fs, GL_COMPILE_STATUS, &ok);
+	if (!ok) {
+		glDeleteShader(vs);
+		glDeleteShader(fs);
+		mask_compile_failed = true;
+		ERR_PRINT("Render mask: the stencil fragment shader failed to compile; masks will be ignored.");
+		return;
+	}
+	GLuint prog = glCreateProgram();
+	glAttachShader(prog, vs);
+	glAttachShader(prog, fs);
+	glLinkProgram(prog);
+	glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+	glDeleteShader(vs);
+	glDeleteShader(fs);
+	if (!ok) {
+		glDeleteProgram(prog);
+		mask_compile_failed = true;
+		ERR_PRINT("Render mask: the stencil program failed to link; masks will be ignored.");
+		return;
+	}
+	mask_program = prog;
+	glGenVertexArrays(1, &mask_vao);
+	glGenBuffers(1, &mask_vbo);
+}
+
+void RasterizerSceneGLES3::_mask_prepare(RenderDataGLES3 *p_render_data, const Ref<RenderSceneBuffersGLES3> &p_rb, bool p_flip_y) {
+	p_render_data->mask_active = false;
+	p_render_data->mask_ndc.clear();
+	if (p_rb.is_null() || p_rb->render_mask.size() < 3) {
+		return;
+	}
+	_mask_compile();
+	if (mask_program == 0) {
+		return;
+	}
+	const Size2i size = p_rb->internal_size;
+	const int n = p_rb->render_mask.size();
+	const Vector2 *pts = p_rb->render_mask.ptr();
+	Vector<Vector2> ndc;
+	ndc.resize(n);
+	Vector2 lo(1.0f, 1.0f);
+	Vector2 hi(-1.0f, -1.0f);
+	for (int i = 0; i < n; i++) {
+		const float u = CLAMP(pts[i].x, 0.0f, 1.0f);
+		const float v = CLAMP(pts[i].y, 0.0f, 1.0f);
+		// Normalised screen coordinates have y DOWN; GL has it up. A render
+		// target is rendered upside down (`flip_y`) so that its texture reads
+		// the right way up, and the mask has to land on the same rows as the
+		// scene it confines.
+		const float x = u * 2.0f - 1.0f;
+		const float y = p_flip_y ? (v * 2.0f - 1.0f) : (1.0f - v * 2.0f);
+		ndc.write[i] = Vector2(x, y);
+		lo = Vector2(MIN(lo.x, x), MIN(lo.y, y));
+		hi = Vector2(MAX(hi.x, x), MAX(hi.y, y));
+	}
+	const int x0 = CLAMP(int(Math::floor((lo.x + 1.0f) * 0.5f * size.x)), 0, size.x);
+	const int y0 = CLAMP(int(Math::floor((lo.y + 1.0f) * 0.5f * size.y)), 0, size.y);
+	const int x1 = CLAMP(int(Math::ceil((hi.x + 1.0f) * 0.5f * size.x)), 0, size.x);
+	const int y1 = CLAMP(int(Math::ceil((hi.y + 1.0f) * 0.5f * size.y)), 0, size.y);
+	if (x1 <= x0 || y1 <= y0) {
+		// An empty rect is a mask that draws nothing; keep one pixel so the
+		// scissor is well defined and the result is honestly blank.
+		p_render_data->mask_scissor = Rect2i(0, 0, 1, 1);
+	} else {
+		p_render_data->mask_scissor = Rect2i(x0, y0, x1 - x0, y1 - y0);
+	}
+	p_render_data->mask_ndc = ndc;
+	p_render_data->mask_active = true;
+}
+
+void RasterizerSceneGLES3::_mask_stencil_fill(const RenderDataGLES3 *p_render_data, bool p_color_writes_after) {
+	if (!p_render_data->mask_active || mask_program == 0) {
+		return;
+	}
+	const int n = p_render_data->mask_ndc.size();
+	Vector<float> buf;
+	buf.resize(n * 2);
+	for (int i = 0; i < n; i++) {
+		buf.write[i * 2] = p_render_data->mask_ndc[i].x;
+		buf.write[i * 2 + 1] = p_render_data->mask_ndc[i].y;
+	}
+	// Nothing but the stencil is written: colour and depth writes off, no
+	// tests, no culling (the polygon may be wound either way), no scissor.
+	// SET, NOT CACHED. The scene state remembers what it last asked GL for and
+	// skips a call it believes redundant; `reset_gl_state` puts the cache back
+	// to defaults without always putting GL back, so a write mask this fill
+	// left at zero last frame reads as 255 in the cache while GL still holds
+	// zero -- and a fill that skips the call writes nothing. Every stencil
+	// register is set outright here and the cache told what was done.
+	glColorMask(0, 0, 0, 0);
+	glDisable(GL_DEPTH_TEST);
+	scene_state.current_depth_test_enabled = false;
+	glDepthMask(GL_FALSE);
+	scene_state.current_depth_draw_enabled = false;
+	glDisable(GL_SCISSOR_TEST);
+	scene_state.current_scissor_test_enabled = false;
+	glDisable(GL_CULL_FACE);
+	scene_state.cull_mode = RSE::CULL_MODE_DISABLED;
+	glEnable(GL_STENCIL_TEST);
+	scene_state.current_stencil_test_enabled = true;
+	glStencilFunc(GL_ALWAYS, 1, 0xFF);
+	scene_state.current_stencil_compare = GL_ALWAYS;
+	scene_state.current_stencil_reference = 1;
+	scene_state.current_stencil_compare_mask = 0xFF;
+	glStencilMask(0xFF);
+	scene_state.current_stencil_write_mask = 0xFF;
+	glStencilOp(GL_REPLACE, GL_REPLACE, GL_REPLACE);
+	scene_state.current_stencil_op_fail = GL_REPLACE;
+	scene_state.current_stencil_op_dpfail = GL_REPLACE;
+	scene_state.current_stencil_op_dppass = GL_REPLACE;
+	glUseProgram(mask_program);
+	glBindVertexArray(mask_vao);
+	glBindBuffer(GL_ARRAY_BUFFER, mask_vbo);
+	glBufferData(GL_ARRAY_BUFFER, n * 2 * sizeof(float), buf.ptr(), GL_STREAM_DRAW);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+	glDrawArrays(GL_TRIANGLE_FAN, 0, n);
+	glBindVertexArray(0);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glUseProgram(0);
+	if (p_color_writes_after) {
+		glColorMask(1, 1, 1, 1);
+	}
+	glEnable(GL_DEPTH_TEST);
+	scene_state.current_depth_test_enabled = true;
+	glDepthMask(GL_TRUE);
+	scene_state.current_depth_draw_enabled = true;
+	glStencilMask(0);
+	scene_state.current_stencil_write_mask = 0;
+}
+
+void RasterizerSceneGLES3::_mask_apply_test(const RenderDataGLES3 *p_render_data) {
+	if (!p_render_data->mask_active) {
+		scene_state.enable_gl_stencil_test(false);
+		return;
+	}
+	glEnable(GL_STENCIL_TEST);
+	scene_state.current_stencil_test_enabled = true;
+	glStencilFunc(GL_EQUAL, 1, 0xFF);
+	scene_state.current_stencil_compare = GL_EQUAL;
+	scene_state.current_stencil_reference = 1;
+	scene_state.current_stencil_compare_mask = 0xFF;
+	glStencilMask(0);
+	scene_state.current_stencil_write_mask = 0;
+	glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+	scene_state.current_stencil_op_fail = GL_KEEP;
+	scene_state.current_stencil_op_dpfail = GL_KEEP;
+	scene_state.current_stencil_op_dppass = GL_KEEP;
+}
+
+void RasterizerSceneGLES3::_mask_apply_scissor(const RenderDataGLES3 *p_render_data) {
+	if (!p_render_data->mask_active) {
+		scene_state.enable_gl_scissor_test(false);
+		return;
+	}
+	const Rect2i r = p_render_data->mask_scissor;
+	glScissor(r.position.x, r.position.y, r.size.x, r.size.y);
+	scene_state.enable_gl_scissor_test(true);
 }
 
 void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_render_data) {
@@ -3372,7 +3584,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				scene_state.set_gl_stencil_write_mask(stencil_write_mask);
 				scene_state.set_gl_stencil_op(GL_KEEP, stencil_op_dpfail, stencil_op_dppass);
 			} else {
-				scene_state.enable_gl_stencil_test(false);
+				_mask_apply_test(p_render_data);
 			}
 
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
@@ -4750,6 +4962,15 @@ void sky() {
 }
 
 RasterizerSceneGLES3::~RasterizerSceneGLES3() {
+	if (mask_program != 0) {
+		glDeleteProgram(mask_program);
+	}
+	if (mask_vao != 0) {
+		glDeleteVertexArrays(1, &mask_vao);
+	}
+	if (mask_vbo != 0) {
+		glDeleteBuffers(1, &mask_vbo);
+	}
 	if (ltc.lut1_texture.is_valid()) {
 		RS::get_singleton()->free_rid(ltc.lut1_texture);
 	}

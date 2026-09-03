@@ -114,4 +114,8 @@ public:
 	virtual void set_texture_mipmap_bias(float p_texture_mipmap_bias) = 0;
 	virtual void set_anisotropic_filtering_level(RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) = 0;
 	virtual void set_use_debanding(bool p_use_debanding) = 0;
+	// A convex screen-space polygon, normalised with the origin top-left, outside
+	// which the 3D render draws nothing: the renderer scissors to its bounds and
+	// stencils the polygon. Empty means the whole target. Optional per backend.
+	virtual void set_render_mask(const PackedVector2Array &p_mask) {}
 };

@@ -107,6 +107,8 @@ public:
 	virtual void set_fsr_sharpness(float p_fsr_sharpness) override {}
 	virtual void set_texture_mipmap_bias(float p_texture_mipmap_bias) override {}
 	virtual void set_use_debanding(bool p_use_debanding) override {}
+	virtual void set_render_mask(const PackedVector2Array &p_mask) override { render_mask = p_mask; }
+	PackedVector2Array render_mask;
 	void set_apply_environment_effects_in_post(bool p_apply_environment_effects_in_post);
 	void set_apply_canvas_bg_exposure(bool p_apply_canvas_bg_exposure);
 

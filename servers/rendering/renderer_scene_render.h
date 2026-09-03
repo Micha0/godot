@@ -312,6 +312,14 @@ public:
 		// Main/center projection
 		Transform3D main_transform;
 		Projection main_projection;
+		// The projection CULLING should reason with. Identical to
+		// main_projection except under an oblique near plane, where the
+		// rendered matrix has frustum planes a plane-intersection cannot
+		// always solve (create_frustum_points ERR-spammed on every oblique
+		// view) and a wrong shape for volume tests anyway. The symmetric
+		// pre-substitution matrix bounds a superset of the oblique frustum,
+		// so culling with it is conservative and correct.
+		Projection cull_projection;
 
 		Transform3D view_offset[RendererSceneRender::MAX_RENDER_VIEWS];
 		Projection view_projection[RendererSceneRender::MAX_RENDER_VIEWS];

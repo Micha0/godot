@@ -105,6 +105,13 @@ void RendererSceneCull::camera_set_orthogonal(RID p_camera, float p_size, float 
 	camera->zfar = p_z_far;
 }
 
+void RendererSceneCull::camera_set_oblique_near_plane(RID p_camera, bool p_enable, const Plane &p_plane) {
+	Camera *camera = camera_owner.get_or_null(p_camera);
+	ERR_FAIL_NULL(camera);
+	camera->oblique_enabled = p_enable;
+	camera->oblique_plane = p_plane;
+}
+
 void RendererSceneCull::camera_set_frustum(RID p_camera, float p_size, Vector2 p_offset, float p_z_near, float p_z_far) {
 	Camera *camera = camera_owner.get_or_null(p_camera);
 	ERR_FAIL_NULL(camera);
@@ -2731,7 +2738,93 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 			} break;
 		}
 
+		// THE OBLIQUE NEAR PLANE, applied to whichever projection was just
+		// built, and therefore to every renderer alike -- this is the one place
+		// a normal camera's projection is assembled, and everything downstream
+		// takes it from `camera_data`. Doing it here rather than in a renderer
+		// is what makes it work on GL Compatibility for nothing.
+		//
+		// Lengyel, "Oblique View Frustum Depth Projection and Clipping": the
+		// third row of the projection is replaced so that the near plane
+		// coincides with an arbitrary plane. No user clip planes, no shader
+		// discard, and it costs one matrix fixup per camera per frame.
+		const Projection symmetric_projection = projection;
+		if (camera->oblique_enabled && !is_orthogonal) {
+			// Into VIEW space. Godot's view matrix is the camera transform
+			// inverted, and its view space is right-handed with -Z forward,
+			// which is the convention the algorithm assumes.
+			const Plane vp = transform.affine_inverse().xform(camera->oblique_plane);
+			// (a, b, c, d) with the KEPT half-space at dot >= 0: a Godot Plane
+			// is `normal . p == d`, so the constant carried here is -d.
+			const real_t cx = vp.normal.x;
+			const real_t cy = vp.normal.y;
+			const real_t cz = vp.normal.z;
+			const real_t cw = -vp.d;
+			// A plane the camera is already behind, or one facing away, would
+			// produce a degenerate matrix -- and a portal asks for exactly that
+			// for a frame or two as the player steps through. Left alone rather
+			// than clamped: an unmodified projection draws too much, which is
+			// the failure that is merely ugly.
+			//
+			// THE ONE CONDITION IS `cw`, and a second one used to stand here
+			// and was wrong. `cw` is the plane evaluated at the eye, and
+			// Lengyel requires it negative -- the eye on the plane's negative
+			// side, the kept half-space ahead. Past the plane, cw goes
+			// positive and the substitution maps every depth beyond the far
+			// plane: the whole frame is clipped to the clear colour. A portal
+			// camera is exactly there for the last two centimetres before a
+			// crossing fires, so this was a blank frame at every threshold,
+			// read by --mazesnap as 100% of the picture wrong.
+			//
+			// The margin is a millimetre: a near plane closer than that to the
+			// eye leaves no depth precision behind it, and one unclipped frame
+			// with the eye already in the doorway shows nothing that should
+			// have been hidden -- everything on the plane's wrong side is
+			// behind the camera by then.
+			//
+			// `cz < 0.0f` was ALSO checked here once -- "the plane must face
+			// the camera" -- and it rejected a case that is perfectly valid:
+			// a MIRROR seen at a glancing angle. The reflected camera then
+			// looks nearly ALONG its clip plane, cz hovers about zero, and
+			// for a whole standing pose (not a crossing frame) the fallback
+			// drew the glass slab's far face over the reflection -- Micha's
+			// "big grey area when looking at the mirror from an angle",
+			// capture_677275, --mirrorangle. Facing is not a validity
+			// condition of the algorithm: the denominator check below is the
+			// honest degeneracy test, and the frustum wedge that survives a
+			// near-parallel plane is exactly what should be visible. Culling
+			// is immune either way -- it runs on `cull_projection`, the
+			// symmetric matrix (see CULL WITH THE SYMMETRIC MATRIX below).
+			if (cw < -0.001f) {
+				const real_t m00 = projection.columns[0][0];
+				const real_t m11 = projection.columns[1][1];
+				const real_t m32 = projection.columns[3][2];
+				if (!Math::is_zero_approx(m00) && !Math::is_zero_approx(m11) && !Math::is_zero_approx(m32)) {
+					// SGN, NOT Godot's SIGN: the algorithm picks the frustum
+					// corner nearest the plane and wants +/-1, where SIGN(0)
+					// is 0. An axis-aligned portal plane gives exactly zero
+					// here, which is the common case rather than a corner one.
+					const real_t sx = (cx >= 0.0f) ? 1.0f : -1.0f;
+					const real_t sy = (cy >= 0.0f) ? 1.0f : -1.0f;
+					const real_t qx = (sx + projection.columns[2][0]) / m00;
+					const real_t qy = (sy + projection.columns[2][1]) / m11;
+					const real_t qz = -1.0f;
+					const real_t qw = (1.0f + projection.columns[2][2]) / m32;
+					const real_t denom = cx * qx + cy * qy + cz * qz + cw * qw;
+					if (!Math::is_zero_approx(denom)) {
+						const real_t s = 2.0f / denom;
+						projection.columns[0][2] = cx * s;
+						projection.columns[1][2] = cy * s;
+						projection.columns[2][2] = cz * s + 1.0f;
+						projection.columns[3][2] = cw * s;
+					}
+				}
+			}
+		}
+
 		camera_data.set_camera(transform, projection, is_orthogonal, vaspect, jitter, taa_frame_count, camera->visible_layers);
+		// Culling reasons with the symmetric matrix; see CameraData.
+		camera_data.cull_projection = symmetric_projection;
 #ifndef XR_DISABLED
 	} else {
 		XRServer *xr_server = XRServer::get_singleton();
@@ -3298,7 +3391,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	Instance *render_reflection_probe = instance_owner.get_or_null(p_reflection_probe); //if null, not rendering to it
 
 	// Prepare the light - camera volume culling system.
-	light_culler->prepare_camera(p_camera_data->main_transform, p_camera_data->main_projection);
+	light_culler->prepare_camera(p_camera_data->main_transform, p_camera_data->cull_projection);
 
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	Vector3 camera_position = p_camera_data->main_transform.origin;
@@ -3349,7 +3442,19 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	/* STEP 2 - CULL */
 
-	Vector<Plane> planes = p_camera_data->main_projection.get_projection_planes(p_camera_data->main_transform);
+	// CULL WITH THE SYMMETRIC MATRIX, render with the oblique one -- the same
+	// split prepare_camera already runs on, now for GEOMETRY as well. An
+	// oblique projection's substituted third row warps the far plane into a
+	// bulge, so a portal camera's frustum reached hundreds of metres past its
+	// far distance on one side: it gathered and RENDERED geometry from other
+	// slots of the one world while its light list (tightened by the symmetric
+	// planes in the light culler) stayed local -- distant places drawn with no
+	// lights at all, black and grey through every opening, and enough gathered
+	// lights on long runs to saturate max_renderable_lights, reshuffling which
+	// 32 survived on every crossing. The symmetric matrix is a strict superset
+	// of the oblique VISIBLE volume (same fov, same far, nearer near), so
+	// nothing that can be seen is ever culled by this.
+	Vector<Plane> planes = p_camera_data->cull_projection.get_projection_planes(p_camera_data->main_transform);
 	cull.frustum = Frustum(planes);
 
 	Vector<RID> directional_lights;

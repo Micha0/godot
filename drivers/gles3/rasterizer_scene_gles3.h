@@ -101,6 +101,13 @@ struct RenderDataGLES3 {
 	Ref<RenderSceneBuffersGLES3> render_buffers;
 	bool transparent_bg = false;
 	Rect2i render_region;
+	// The render mask (RenderSceneBuffers::set_render_mask), resolved for this
+	// render: a convex polygon in NDC and the window-pixel rect around it. Every
+	// pass of this render is scissored to the rect and stencil-tested against
+	// the polygon; see _mask_prepare.
+	bool mask_active = false;
+	Rect2i mask_scissor;
+	Vector<Vector2> mask_ndc;
 
 	Transform3D cam_transform;
 	Transform3D inv_cam_transform;
@@ -747,6 +754,27 @@ private:
 	void _render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size = Size2i(1, 1));
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
 	void _render_post_processing(const RenderDataGLES3 *p_render_data);
+
+	// The render mask. A tiny raw-GL program rasterises the polygon into the
+	// stencil buffer once per render; the passes then test EQUAL 1 wherever a
+	// material has no stencil settings of its own, and the scissor rejects the
+	// rest of the target before any of that runs.
+	// Which _render_scene invocation last set a light up. The FRAME number was
+	// used, and with many viewports sharing one world it paired lights into
+	// renders whose own setup never registered them -- their gl_id numbering
+	// belongs to another viewport, so a frame where a SubViewport toggled on
+	// lit the root's objects from the wrong slots and the room went dark for
+	// exactly that frame.
+	uint64_t scene_light_pass = 0;
+	GLuint mask_program = 0;
+	GLuint mask_vao = 0;
+	GLuint mask_vbo = 0;
+	bool mask_compile_failed = false;
+	void _mask_compile();
+	void _mask_prepare(RenderDataGLES3 *p_render_data, const Ref<RenderSceneBuffersGLES3> &p_rb, bool p_flip_y);
+	void _mask_stencil_fill(const RenderDataGLES3 *p_render_data, bool p_color_writes_after);
+	void _mask_apply_test(const RenderDataGLES3 *p_render_data);
+	void _mask_apply_scissor(const RenderDataGLES3 *p_render_data);
 
 	template <PassMode p_pass_mode>
 	_FORCE_INLINE_ void _render_list_template(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass = false);

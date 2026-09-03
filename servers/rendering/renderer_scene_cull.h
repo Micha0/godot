@@ -82,6 +82,14 @@ public:
 		float znear, zfar;
 		float size;
 		Vector2 offset;
+		// An OBLIQUE NEAR PLANE, in world space. When enabled the projection's
+		// near plane is replaced by this one (Lengyel's technique), so anything
+		// on its negative side is clipped away by the hardware rather than by a
+		// shader. This is what a portal needs: the room behind the opening
+		// overlaps the room you are standing in, and the part of it between the
+		// eye and the opening must not be drawn.
+		bool oblique_enabled = false;
+		Plane oblique_plane;
 		uint32_t visible_layers;
 		bool vaspect;
 		RID env;
@@ -110,6 +118,7 @@ public:
 	virtual void camera_set_perspective(RID p_camera, float p_fovy_degrees, float p_z_near, float p_z_far);
 	virtual void camera_set_orthogonal(RID p_camera, float p_size, float p_z_near, float p_z_far);
 	virtual void camera_set_frustum(RID p_camera, float p_size, Vector2 p_offset, float p_z_near, float p_z_far);
+	virtual void camera_set_oblique_near_plane(RID p_camera, bool p_enable, const Plane &p_plane);
 	virtual void camera_set_transform(RID p_camera, const Transform3D &p_transform);
 	virtual void camera_set_cull_mask(RID p_camera, uint32_t p_layers);
 	virtual void camera_set_environment(RID p_camera, RID p_env);

@@ -347,6 +347,7 @@ void Camera3D::set_frustum(real_t p_size, Vector2 p_offset, real_t p_z_near, rea
 	force_change = false;
 
 	RenderingServer::get_singleton()->camera_set_frustum(camera, size, frustum_offset, _near, _far);
+	_update_oblique_near();
 	update_gizmos();
 }
 
@@ -626,6 +627,58 @@ Camera3D::DopplerTracking Camera3D::get_doppler_tracking() const {
 	return doppler_tracking;
 }
 
+void Camera3D::_update_oblique_near() {
+	RenderingServer::get_singleton()->camera_set_oblique_near_plane(
+			camera, oblique_near_enabled, oblique_near_plane);
+}
+
+// AN OBLIQUE NEAR PLANE, IN WORLD SPACE.
+//
+// The projection's near plane is replaced by this one, so everything on its
+// negative side is clipped by the hardware. It is what a portal needs and what
+// nothing else in this engine can express: the room behind an opening overlaps
+// the room the viewer is standing in, so part of it stands between the eye and
+// the opening and must not be drawn -- and "must not be drawn FROM THIS CAMERA"
+// is not something a material can say, because a material is shared by every
+// view that draws it.
+//
+// World space rather than local, deliberately. A portal's plane is a property
+// of the DOORWAY, which does not move when the camera does; expressed locally
+// it would have to be recomputed every frame from a quantity that is already
+// world space. This is the objection that closed PR #89140 upstream, and for a
+// portal it is the wrong way round.
+//
+// Applied in `RendererSceneCull` where a normal camera's projection is
+// assembled, so it reaches every renderer including GL Compatibility.
+//
+// KNOWN LIMITS, none of which bite a portal camera in a SubViewport: the frustum
+// is no longer symmetric, so automatic LOD and anything that assumes a
+// symmetric frustum will be off; shadow and light culling use the same
+// projection; and screen-space effects (SSR, SSIL, GI) are untested against it.
+void Camera3D::set_oblique_near_enabled(bool p_enable) {
+	if (oblique_near_enabled == p_enable) {
+		return;
+	}
+	oblique_near_enabled = p_enable;
+	_update_oblique_near();
+}
+
+bool Camera3D::is_oblique_near_enabled() const {
+	return oblique_near_enabled;
+}
+
+void Camera3D::set_oblique_near_plane(const Plane &p_plane) {
+	if (oblique_near_plane == p_plane) {
+		return;
+	}
+	oblique_near_plane = p_plane;
+	_update_oblique_near();
+}
+
+Plane Camera3D::get_oblique_near_plane() const {
+	return oblique_near_plane;
+}
+
 void Camera3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("project_ray_normal", "screen_point"), &Camera3D::project_ray_normal);
 	ClassDB::bind_method(D_METHOD("project_local_ray_normal", "screen_point"), &Camera3D::project_local_ray_normal);
@@ -649,6 +702,10 @@ void Camera3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_near"), &Camera3D::get_near);
 	ClassDB::bind_method(D_METHOD("set_fov", "fov"), &Camera3D::set_fov);
 	ClassDB::bind_method(D_METHOD("set_frustum_offset", "offset"), &Camera3D::set_frustum_offset);
+	ClassDB::bind_method(D_METHOD("set_oblique_near_enabled", "enable"), &Camera3D::set_oblique_near_enabled);
+	ClassDB::bind_method(D_METHOD("is_oblique_near_enabled"), &Camera3D::is_oblique_near_enabled);
+	ClassDB::bind_method(D_METHOD("set_oblique_near_plane", "plane"), &Camera3D::set_oblique_near_plane);
+	ClassDB::bind_method(D_METHOD("get_oblique_near_plane"), &Camera3D::get_oblique_near_plane);
 	ClassDB::bind_method(D_METHOD("set_size", "size"), &Camera3D::set_size);
 	ClassDB::bind_method(D_METHOD("set_far", "far"), &Camera3D::set_far);
 	ClassDB::bind_method(D_METHOD("set_near", "near"), &Camera3D::set_near);
@@ -695,6 +752,8 @@ void Camera3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fov", PROPERTY_HINT_RANGE, "1,179,0.1,degrees"), "set_fov", "get_fov");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size", PROPERTY_HINT_RANGE, "0.001,100,0.001,or_greater,suffix:m"), "set_size", "get_size");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "frustum_offset", PROPERTY_HINT_NONE, "suffix:m"), "set_frustum_offset", "get_frustum_offset");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "oblique_near_enabled"), "set_oblique_near_enabled", "is_oblique_near_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::PLANE, "oblique_near_plane"), "set_oblique_near_plane", "get_oblique_near_plane");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "near", PROPERTY_HINT_RANGE, "0.001,10,0.001,or_greater,exp,suffix:m"), "set_near", "get_near");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "far", PROPERTY_HINT_RANGE, "0.01,4000,0.01,or_greater,exp,suffix:m"), "set_far", "get_far");
 
