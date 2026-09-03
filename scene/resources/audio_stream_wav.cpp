@@ -243,10 +243,17 @@ int AudioStreamPlaybackWAV::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 		len /= 2;
 	}
 
-	int64_t loop_begin = base->loop_begin;
-	int64_t loop_end = base->loop_end;
+	// The loop points are INCLUSIVE sample indices (the importer clamps them to
+	// frames - 1), and the mix below reads up to and including end_limit. A
+	// script may set loop_end to the frame COUNT -- a natural reading of the
+	// property, and one past the buffer: ASAN caught the mixer reading two
+	// bytes past a 44100-byte synthesized stream. Clamp here, once, rather
+	// than trust every setter. (gdlang carry-patch)
+	int64_t last_frame = (int64_t)len - 1;
+	int64_t loop_begin = CLAMP(base->loop_begin, (int64_t)0, MAX(last_frame, (int64_t)0));
+	int64_t loop_end = CLAMP(base->loop_end, loop_begin, MAX(last_frame, (int64_t)0));
 	int64_t begin_limit = (base->loop_mode != AudioStreamWAV::LOOP_DISABLED) ? loop_begin : 0;
-	int64_t end_limit = (base->loop_mode != AudioStreamWAV::LOOP_DISABLED) ? loop_end : len - 1;
+	int64_t end_limit = (base->loop_mode != AudioStreamWAV::LOOP_DISABLED) ? loop_end : last_frame;
 	bool is_stereo = base->stereo;
 
 	int32_t todo = p_frames;
