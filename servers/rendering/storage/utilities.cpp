@@ -51,12 +51,20 @@ void Dependency::deleted_notify(const RID &p_rid) {
 }
 
 Dependency::~Dependency() {
-#ifdef DEBUG_ENABLED
+	// Unlink from every tracker that still points here, in EVERY build. This
+	// was DEBUG_ENABLED-only, so a release template tore down leaked RIDs at
+	// exit in storage order -- lights first, then the scene instances that
+	// depended on them -- and each leaked Instance's ~DependencyTracker then
+	// erased itself from a Dependency already freed: a use-after-free and a
+	// segfault after the game had already said goodbye, in release builds
+	// alone. Leaking is the game's fault and the warning still says so under
+	// DEBUG_ENABLED; crashing on the way out is not. (gdlang carry-patch)
 	if (instances.size()) {
+#ifdef DEBUG_ENABLED
 		WARN_PRINT("Leaked instance dependency: Bug - did not call instance_notify_deleted when freeing.");
+#endif
 		for (const KeyValue<DependencyTracker *, uint32_t> &E : instances) {
 			E.key->dependencies.erase(this);
 		}
 	}
-#endif
 }
