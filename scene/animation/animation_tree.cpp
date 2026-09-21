@@ -470,10 +470,17 @@ Ref<AnimationNode> AnimationNode::find_node_by_path(const String &p_name) const 
 void AnimationNode::blend_animation_ex(const StringName &p_animation, double p_time, double p_delta, bool p_seeked, bool p_is_external_seeking, real_t p_blend, Animation::LoopedFlag p_looped_flag) {
 	ERR_FAIL_NULL(tls_process_state);
 	ERR_FAIL_NULL(current_instance);
+	const Ref<Animation> &animation = tls_process_state->tree->get_animation_or_null(p_animation);
+	ERR_FAIL_COND(animation.is_null());
 
 	AnimationMixer::PlaybackInfo info;
 	info.time = p_time;
 	info.delta = p_delta;
+	// Extension nodes play the full clip. The mixer needs its interval to
+	// integrate root motion across either loop boundary; the default end=0
+	// makes a wrapped step include the clip's displacement instead.
+	info.start = 0.0;
+	info.end = animation->get_length();
 	info.seeked = p_seeked;
 	info.is_external_seeking = p_is_external_seeking;
 	info.weight = p_blend;
