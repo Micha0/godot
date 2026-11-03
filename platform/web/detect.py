@@ -62,6 +62,11 @@ def get_opts():
             False,
         ),
         BoolVariable("wasm_simd", "Use WebAssembly SIMD to improve CPU performance", True),
+        BoolVariable(
+            "webgpu",
+            "Enable the WebGPU rendering driver (RenderingDevice backend for the Web platform)",
+            False,
+        ),
     ]
 
 
