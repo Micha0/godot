@@ -45,6 +45,15 @@ class ShaderBakerExportPluginPlatform : public RefCounted {
 public:
 	virtual RenderingShaderContainerFormat *create_shader_container_format(const Ref<EditorExportPlatform> &p_platform, const Ref<EditorExportPreset> &p_preset) = 0;
 	virtual bool matches_driver(const String &p_driver) = 0;
+	// Lets a platform omit variants its target can never select (the baked
+	// cache stores them as tolerated holes). Sources are the fully built
+	// per-stage shader code, including the variant's #define block.
+	virtual bool skips_variant(const Vector<String> &p_stage_sources) const { return false; }
+	// Whether groups and variants the host renderer has disabled are baked
+	// too. Group enablement (FP16/FP32, multiview, subgroup size) follows the
+	// host's capabilities, not the target's; a target without a runtime
+	// shader compiler needs every variant it might select in the cache.
+	virtual bool bakes_disabled_groups() const { return false; }
 	virtual ~ShaderBakerExportPluginPlatform() {}
 };
 
@@ -80,6 +89,7 @@ protected:
 	LocalVector<ShaderGroupItem> shader_group_items;
 	RenderingShaderContainerFormat *shader_container_format = nullptr;
 	String shader_container_driver;
+	Ref<ShaderBakerExportPluginPlatform> shader_container_platform;
 	Vector<Ref<ShaderBakerExportPluginPlatform>> platforms;
 	uint64_t customization_configuration_hash = 0;
 	uint32_t tasks_processed = 0;

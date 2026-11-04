@@ -66,6 +66,7 @@ bool ShaderBakerExportPlugin::_initialize_container_format(const Ref<EditorExpor
 		if (platform->matches_driver(shader_container_driver)) {
 			shader_container_format = platform->create_shader_container_format(p_platform, p_preset);
 			ERR_FAIL_NULL_V_MSG(shader_container_format, false, "Unable to create shader container format for the export platform.");
+			shader_container_platform = platform;
 			return true;
 		}
 	}
@@ -78,6 +79,7 @@ void ShaderBakerExportPlugin::_cleanup_container_format() {
 		memdelete(shader_container_format);
 		shader_container_format = nullptr;
 	}
+	shader_container_platform.unref();
 }
 
 bool ShaderBakerExportPlugin::_initialize_cache_directory() {
@@ -376,9 +378,13 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID 
 	LocalVector<ShaderGroupItem> group_items;
 	group_items.resize(group_count);
 
+	// Platforms whose target cannot compile shaders at runtime ask for the
+	// disabled groups and variants as well (see bakes_disabled_groups()).
+	const bool bake_disabled = shader_container_platform.is_valid() && shader_container_platform->bakes_disabled_groups();
+
 	RBSet<uint32_t> groups_to_compile;
 	for (int64_t i = 0; i < group_count; i++) {
-		if (!p_shader->is_group_enabled(i)) {
+		if (!bake_disabled && !p_shader->is_group_enabled(i)) {
 			continue;
 		}
 
@@ -401,7 +407,7 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID 
 
 	for (int64_t i = 0; i < variant_count; i++) {
 		int group = p_shader->get_variant_to_group(i);
-		if (!p_shader->is_variant_enabled(i) || !groups_to_compile.has(group)) {
+		if (!groups_to_compile.has(group) || (!bake_disabled && !p_shader->is_variant_enabled(i))) {
 			continue;
 		}
 
@@ -411,6 +417,12 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID 
 		work_item.stage_sources = p_shader->version_build_variant_stage_sources(p_version, i);
 		work_item.dynamic_buffers = p_shader->get_dynamic_buffers();
 		work_item.variant = i;
+
+		if (shader_container_platform.is_valid() && shader_container_platform->skips_variant(work_item.stage_sources)) {
+			// The target can never select this variant; leave it as a
+			// tolerated hole in the baked cache instead of compiling it.
+			continue;
+		}
 
 		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &ShaderBakerExportPlugin::_process_work_item, work_item);
 		group_items[group].variant_tasks.push_back(task_id);

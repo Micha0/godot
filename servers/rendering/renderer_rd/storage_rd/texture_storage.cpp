@@ -598,7 +598,10 @@ TextureStorage::TextureStorage() {
 		// Create default VRS texture.
 		bool vrs_supported = RD::get_singleton()->has_feature(RD::SUPPORTS_ATTACHMENT_VRS);
 		RD::TextureFormat tformat;
-		tformat.format = vrs_supported ? RD::get_singleton()->vrs_get_format() : RD::DATA_FORMAT_R8_UINT;
+		// R8G8B8A8_UINT rather than R8_UINT: the WebGPU storage-image format
+		// set has no r8uint, and this fallback keeps the COLOR_ATTACHMENT +
+		// SAMPLING + STORAGE usages all legal (a 4-byte dummy instead of 1).
+		tformat.format = vrs_supported ? RD::get_singleton()->vrs_get_format() : RD::DATA_FORMAT_R8G8B8A8_UINT;
 		tformat.width = 4;
 		tformat.height = 4;
 		tformat.usage_bits = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT | (vrs_supported ? RD::TEXTURE_USAGE_VRS_ATTACHMENT_BIT : 0);
