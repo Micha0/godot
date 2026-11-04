@@ -2153,9 +2153,14 @@ static constexpr uint32_t SVD_DECO_RESTRICT = 19;
 static constexpr uint32_t SVD_DECO_ALIASED = 20;
 static constexpr uint32_t SVD_DECO_VOLATILE = 21;
 static constexpr uint32_t SVD_DECO_COHERENT = 23;
+// Write-only storage buffers (glslang emits NonReadable for them) become
+// var<storage, write> in WGSL, which the spec rejects (storage vars must be
+// 'read' or 'read_write'). Dropping the decoration widens them to read-write:
+// semantically safe for the compute shaders that only ever write them.
+static constexpr uint32_t SVD_DECO_NON_READABLE = 25;
 
 static bool _is_stripped_hint(uint32_t p_decoration) {
-	return p_decoration == SVD_DECO_RESTRICT || p_decoration == SVD_DECO_ALIASED || p_decoration == SVD_DECO_VOLATILE || p_decoration == SVD_DECO_COHERENT;
+	return p_decoration == SVD_DECO_RESTRICT || p_decoration == SVD_DECO_ALIASED || p_decoration == SVD_DECO_VOLATILE || p_decoration == SVD_DECO_COHERENT || p_decoration == SVD_DECO_NON_READABLE;
 }
 
 Vector<uint8_t> strip_hint_decorations(const Vector<uint8_t> &p_bytes) {
