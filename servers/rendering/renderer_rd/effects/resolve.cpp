@@ -41,7 +41,6 @@ Resolve::Resolve(bool p_prefer_raster_effects) {
 	if (prefer_raster_effects) {
 		Vector<String> resolve_modes;
 		resolve_modes.push_back("");
-
 		resolve_raster.shader.initialize(resolve_modes);
 		resolve_raster.shader_version = resolve_raster.shader.version_create();
 		resolve_raster.pipeline.setup(resolve_raster.shader.version_get_shader(resolve_raster.shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
@@ -50,11 +49,8 @@ Resolve::Resolve(bool p_prefer_raster_effects) {
 		resolve_modes.push_back("\n#define MODE_RESOLVE_GI\n");
 		resolve_modes.push_back("\n#define MODE_RESOLVE_GI\n#define VOXEL_GI_RESOLVE\n");
 		resolve_modes.push_back("\n#define MODE_RESOLVE_DEPTH\n");
-
 		resolve.shader.initialize(resolve_modes);
-
 		resolve.shader_version = resolve.shader.version_create();
-
 		for (int i = 0; i < RESOLVE_MODE_MAX; i++) {
 			resolve.pipelines[i] = RD::get_singleton()->compute_pipeline_create(resolve.shader.version_get_shader(resolve.shader_version, i));
 		}
@@ -149,15 +145,12 @@ void Resolve::resolve_depth(RID p_source_depth, RID p_dest_depth, Vector2i p_scr
 }
 
 void Resolve::resolve_depth_raster(RID p_source_rd_texture, RID p_dest_framebuffer, int p_samples) {
-	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 
 	memset(&resolve_raster.push_constant, 0, sizeof(ResolvePushConstant));
 	resolve_raster.push_constant.samples = p_samples;
 
-	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-
-	RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_source_rd_texture }));
+	RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_TEXTURE, 0, Vector<RID>({ p_source_rd_texture }));
 
 	RID shader = resolve_raster.shader.version_get_shader(resolve_raster.shader_version, 0);
 	ERR_FAIL_COND(shader.is_null());

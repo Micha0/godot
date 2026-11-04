@@ -186,8 +186,17 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 			}
 
 			octmap_downsampler.compute_shader.initialize(downsampler_modes);
+			const bool supports_rgb10_storage = RD::get_singleton()->get_device_api_name() != "WebGPU";
+			for (int i = 0; i < DOWNSAMPLER_MODE_COMPUTE_MAX; i++) {
+				if (!supports_rgb10_storage && (i & DOWNSAMPLER_MODE_FLAG_RGB10_A2)) {
+					octmap_downsampler.compute_shader.set_variant_enabled(i, false);
+				}
+			}
 			octmap_downsampler.shader_version = octmap_downsampler.compute_shader.version_create();
 			for (int i = 0; i < DOWNSAMPLER_MODE_COMPUTE_MAX; i++) {
+				if (!supports_rgb10_storage && (i & DOWNSAMPLER_MODE_FLAG_RGB10_A2)) {
+					continue;
+				}
 				octmap_downsampler.compute_pipelines[i].create_compute_pipeline(octmap_downsampler.compute_shader.version_get_shader(octmap_downsampler.shader_version, i));
 			}
 		}
@@ -253,9 +262,18 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 			}
 
 			filter.compute_shader.initialize(cubemap_filter_modes);
+			const bool supports_rgb10_storage = RD::get_singleton()->get_device_api_name() != "WebGPU";
+			for (int i = 0; i < FILTER_MODE_COMPUTE_MAX; i++) {
+				if (!supports_rgb10_storage && (i & FILTER_MODE_FLAG_RGB10_A2)) {
+					filter.compute_shader.set_variant_enabled(i, false);
+				}
+			}
 			filter.shader_version = filter.compute_shader.version_create();
 
 			for (int i = 0; i < FILTER_MODE_COMPUTE_MAX; i++) {
+				if (!supports_rgb10_storage && (i & FILTER_MODE_FLAG_RGB10_A2)) {
+					continue;
+				}
 				filter.compute_pipelines[i].create_compute_pipeline(filter.compute_shader.version_get_shader(filter.shader_version, i));
 			}
 
@@ -289,9 +307,18 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 
 			roughness.compute_shader.initialize(cubemap_roughness_modes);
 
+			const bool supports_rgb10_storage = RD::get_singleton()->get_device_api_name() != "WebGPU";
+			for (int i = 0; i < ROUGHNESS_MODE_MAX; i++) {
+				if (!supports_rgb10_storage && (i & 1)) {
+					roughness.compute_shader.set_variant_enabled(i, false);
+				}
+			}
 			roughness.shader_version = roughness.compute_shader.version_create();
 
 			for (int i = 0; i < ROUGHNESS_MODE_MAX; i++) {
+				if (!supports_rgb10_storage && (i & 1)) {
+					continue;
+				}
 				roughness.compute_pipelines[i].create_compute_pipeline(roughness.compute_shader.version_get_shader(roughness.shader_version, i));
 			}
 		}

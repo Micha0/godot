@@ -458,11 +458,17 @@ void RenderForwardMobile::update() {
 
 RD::DataFormat RenderForwardMobile::_render_buffers_get_preferred_color_format() {
 	// Using 32bit buffers enables AFBC on mobile devices which should have a definite performance improvement (MALI G710 and newer support this on 64bit RTs)
+	// WebGPU has no read-write storage in rgb10a2 (never, even under the tier2 feature),
+	// and the octmap's compute path stores through write-only images that lower to
+	// read_write. rgba16f is the legal read-write storage format there.
+	if (RD::get_singleton()->get_device_api_name() == "WebGPU") {
+		return RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+	}
 	return RD::DATA_FORMAT_A2B10G10R10_UNORM_PACK32;
 }
 
 bool RenderForwardMobile::_render_buffers_can_be_storage() {
-	// Doesn't support storage
+	// Keep the Mobile raster effects path on every RenderingDevice driver.
 	return false;
 }
 
@@ -876,7 +882,9 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 	RID framebuffer;
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
 	bool merge_transparent_pass = true; // If true: we can do our transparent pass in the same pass as our opaque pass.
-	bool using_subpass_post_process = true; // If true: we can do our post processing in a subpass
+	// WebGPU has no input attachments, so the subpass-based post process is
+	// unavailable there; the renderer falls back to the textured path.
+	bool using_subpass_post_process = RD::get_singleton()->get_device_api_name() != "WebGPU"; // If true: we can do our post processing in a subpass
 	RendererRD::MaterialStorage::Samplers samplers;
 	bool hdr_render_target = false;
 
@@ -3361,8 +3369,9 @@ void RenderForwardMobile::_mesh_compile_pipelines_for_surface(const SurfacePipel
 	const bool buffers_can_be_storage = _render_buffers_can_be_storage();
 	const uint32_t vrs_iterations = p_global.use_vrs ? 2 : 1;
 
-	const uint32_t post_pass_start = p_global.use_separate_post_pass ? 0 : 1;
-	const uint32_t post_pass_iterations = p_global.use_subpass_post_pass ? 2 : (post_pass_start + 1);
+	const bool supports_subpasses = RD::get_singleton()->get_device_api_name() != "WebGPU";
+	const uint32_t post_pass_start = (!supports_subpasses || p_global.use_separate_post_pass) ? 0 : 1;
+	const uint32_t post_pass_iterations = supports_subpasses && p_global.use_subpass_post_pass ? 2 : (post_pass_start + 1);
 
 	const uint32_t hdr_start = p_global.use_ldr_render_target ? 0 : 1;
 	const uint32_t hdr_target_iterations = p_global.use_hdr_render_target ? 2 : 1;

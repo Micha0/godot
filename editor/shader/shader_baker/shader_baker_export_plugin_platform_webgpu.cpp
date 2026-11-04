@@ -99,18 +99,21 @@ bool ShaderBakerExportPluginPlatformWebGPU::skips_variant(const Vector<String> &
 		if (source.contains("#define USE_MULTIVIEW")) {
 			return true;
 		}
-		// Scene shaders under the standard binding layout: the loader requests
-		// the core storage-buffer limit, so the web runtime always selects the
-		// compact layout's groups (LightStorage::uses_compact_scene_bindings).
-		if (source.contains("#define MAX_LIGHTMAP_TEXTURES") && !source.contains("#define SCENE_COMPACT_BINDINGS")) {
+		// Input attachments have no WGSL equivalent; the renderer never
+		// selects the SUBPASS variants on WebGPU (it takes the textured
+		// path), so bake them as tolerated holes.
+		if (source.contains("#define SUBPASS")) {
 			return true;
 		}
-		// The reduced-lightmap-slot block only differs from the compact one in
-		// its lightmap versions; every other variant in it would be a
-		// duplicate, and they are the largest shaders in the pack.
-		if (source.contains("#define SCENE_FLOOR_LIGHTMAPS") && !source.contains("#define USE_LIGHTMAP")) {
+		// rgb10a2 has no read-write storage on WebGPU (even under tier2),
+		// and the octmap compute path stores through write-only images; the
+		// renderer uses rgba16f there, so the rgb10a2 variants never run.
+		if (source.contains("#define OCTMAP_FORMAT rgb10_a2")) {
 			return true;
 		}
+		// This 4.7 renderer has the standard scene binding layout. Do not
+		// exclude it using the 4.8 reference port's compact-layout policy:
+		// those replacement groups do not exist here.
 		if (!bake_fp16 && source.contains("#define EXPLICIT_FP16")) {
 			return true;
 		}

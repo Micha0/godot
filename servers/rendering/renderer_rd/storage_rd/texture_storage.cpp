@@ -1059,6 +1059,12 @@ void TextureStorage::texture_2d_initialize(RID p_texture, const Ref<Image> &p_im
 	texture.rd_view = rd_view;
 	texture.is_proxy = false;
 
+	// Browser WebGPU cannot synchronously download texture pixels. Preserve
+	// authored image data for callers such as character palette sampling.
+	// Duplicate the Image object so subsequent source edits are not uploads.
+	if (RD::get_singleton()->get_device_api_name() == "WebGPU") {
+		texture.image_cache_2d = p_image->duplicate();
+	}
 	texture_owner.initialize_rid(p_texture, texture);
 }
 
@@ -1629,13 +1635,14 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 		ERR_FAIL_INDEX(p_layer, tex->layers);
 	}
 
-#ifdef TOOLS_ENABLED
 	tex->image_cache_2d.unref();
-#endif
 	TextureToRDFormat f;
 	Ref<Image> validated = _validate_texture_format(p_image, f);
 
-	RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data());
+	Error err = RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data());
+	if (err == OK && tex->type == TYPE_2D && RD::get_singleton()->get_device_api_name() == "WebGPU") {
+		tex->image_cache_2d = p_image->duplicate();
+	}
 }
 
 void TextureStorage::texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer) {
@@ -1886,11 +1893,15 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(tex, Ref<Image>());
 
-#ifdef TOOLS_ENABLED
-	if (tex->image_cache_2d.is_valid() && !tex->is_render_target) {
-		return tex->image_cache_2d;
+	// Proxy descriptors copy the cache reference at creation. Resolve the live
+	// source so subsequent uploads/replacements are visible through the proxy.
+	if (tex->is_proxy && RD::get_singleton()->get_device_api_name() == "WebGPU") {
+		return texture_2d_get(tex->proxy_to);
 	}
-#endif
+
+	if (tex->image_cache_2d.is_valid() && !tex->is_render_target) {
+		return tex->image_cache_2d->duplicate();
+	}
 	Vector<uint8_t> data = RD::get_singleton()->texture_get_data(tex->rd_texture, 0);
 	ERR_FAIL_COND_V(data.is_empty(), Ref<Image>());
 	Ref<Image> image;

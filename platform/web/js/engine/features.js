@@ -78,10 +78,15 @@ const Features = {
 		const {
 			// Quotes are needed for the Closure compiler.
 			'threads': supportsThreads = true,
+			'experimentalWebGPU': usesWebGPU = false,
 		} = supportedFeatures;
 
 		const missing = [];
-		if (!Features.isWebGLAvailable(2)) {
+		if (usesWebGPU) {
+			if (!navigator['gpu']) {
+				missing.push('WebGPU - Check web browser configuration and hardware support');
+			}
+		} else if (!Features.isWebGLAvailable(2)) {
 			missing.push('WebGL2 - Check web browser configuration and hardware support');
 		}
 		if (!Features.isFetchAvailable()) {

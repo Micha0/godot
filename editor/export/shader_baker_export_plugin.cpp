@@ -41,6 +41,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_shader_container.h"
+#include "servers/rendering/rendering_device_shader_cache.h"
 
 // Ensure that AlphaCut is the same between the two classes so we can share the code to detect transparency.
 static_assert(ENUM_MEMBERS_EQUAL(SpriteBase3D::ALPHA_CUT_DISABLED, Label3D::ALPHA_CUT_DISABLED));
@@ -266,6 +267,20 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 			}
 
 			cache_list_access->close();
+		}
+	}
+
+	if (!tasks_cancelled) {
+		// Snapshot under the registry lock; translation can then run without
+		// blocking the rendering thread that supplies extension shaders.
+		for (const RDShaderCache::Entry &entry : RDShaderCache::snapshot()) {
+			Ref<RenderingShaderContainer> container = shader_container_format->create_container();
+			if (!container->set_code_from_spirv(entry.name, entry.stages)) {
+				ERR_PRINT("Failed to bake external RD shader: " + entry.name);
+				continue;
+			}
+			add_file(RDShaderCache::path(entry.key, shader_container_driver), container->to_bytes(), false);
+			print_verbose("Baked external RD shader: " + entry.name);
 		}
 	}
 

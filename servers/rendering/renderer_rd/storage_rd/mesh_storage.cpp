@@ -370,6 +370,9 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 #endif
 
 	Mesh::Surface *s = memnew(Mesh::Surface);
+	if (RD::get_singleton()->get_device_api_name() == "WebGPU") {
+		s->cpu_source.push_back(new_surface);
+	}
 
 	s->format = new_surface.format;
 	s->primitive = new_surface.primitive;
@@ -578,7 +581,16 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
-	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	Mesh::Surface &surface = *mesh->surfaces[p_surface];
+	ERR_FAIL_COND(p_offset < 0 || uint64_t(p_offset) + data_size > surface.vertex_buffer_size);
+	Error err = RD::get_singleton()->buffer_update(surface.vertex_buffer, p_offset, data_size, r);
+	if (err == OK && !surface.cpu_source.is_empty()) {
+		Vector<uint8_t> &data = surface.cpu_source[0].vertex_data;
+		// Vertex buffers may include GPU-only normal/tangent padding.
+		if (p_offset < data.size()) {
+			memcpy(data.ptrw() + p_offset, r, MIN(data_size, uint64_t(data.size() - p_offset)));
+		}
+	}
 }
 
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -591,7 +603,16 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
-	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
+	Mesh::Surface &surface = *mesh->surfaces[p_surface];
+	ERR_FAIL_COND(p_offset < 0 || uint64_t(p_offset) + data_size > surface.attribute_buffer_size);
+	Error err = RD::get_singleton()->buffer_update(surface.attribute_buffer, p_offset, data_size, r);
+	if (err == OK && !surface.cpu_source.is_empty()) {
+		Vector<uint8_t> &data = surface.cpu_source[0].attribute_data;
+		// Vertex buffers may include GPU-only normal/tangent padding.
+		if (p_offset < data.size()) {
+			memcpy(data.ptrw() + p_offset, r, MIN(data_size, uint64_t(data.size() - p_offset)));
+		}
+	}
 }
 
 void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -604,7 +625,16 @@ void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
-	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->skin_buffer, p_offset, data_size, r);
+	Mesh::Surface &surface = *mesh->surfaces[p_surface];
+	ERR_FAIL_COND(p_offset < 0 || uint64_t(p_offset) + data_size > surface.skin_buffer_size);
+	Error err = RD::get_singleton()->buffer_update(surface.skin_buffer, p_offset, data_size, r);
+	if (err == OK && !surface.cpu_source.is_empty()) {
+		Vector<uint8_t> &data = surface.cpu_source[0].skin_data;
+		// Vertex buffers may include GPU-only normal/tangent padding.
+		if (p_offset < data.size()) {
+			memcpy(data.ptrw() + p_offset, r, MIN(data_size, uint64_t(data.size() - p_offset)));
+		}
+	}
 }
 
 void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -617,7 +647,16 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
-	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
+	Mesh::Surface &surface = *mesh->surfaces[p_surface];
+	ERR_FAIL_COND(p_offset < 0 || uint64_t(p_offset) + data_size > surface.index_buffer_size);
+	Error err = RD::get_singleton()->buffer_update(surface.index_buffer, p_offset, data_size, r);
+	if (err == OK && !surface.cpu_source.is_empty()) {
+		Vector<uint8_t> &data = surface.cpu_source[0].index_data;
+		// Vertex buffers may include GPU-only normal/tangent padding.
+		if (p_offset < data.size()) {
+			memcpy(data.ptrw() + p_offset, r, MIN(data_size, uint64_t(data.size() - p_offset)));
+		}
+	}
 }
 
 void MeshStorage::mesh_surface_set_material(RID p_mesh, int p_surface, RID p_material) {
@@ -645,34 +684,35 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 
 	Mesh::Surface &s = *mesh->surfaces[p_surface];
 
+	const RenderingServerTypes::SurfaceData *source = s.cpu_source.is_empty() ? nullptr : &s.cpu_source[0];
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;
 	if (s.vertex_buffer.is_valid()) {
-		sd.vertex_data = RD::get_singleton()->buffer_get_data(s.vertex_buffer);
+		sd.vertex_data = source ? source->vertex_data : RD::get_singleton()->buffer_get_data(s.vertex_buffer);
 		// When using an uncompressed buffer with normals, but without tangents, we have to trim the padding.
-		if (!(s.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (s.format & RSE::ARRAY_FORMAT_NORMAL) && !(s.format & RSE::ARRAY_FORMAT_TANGENT)) {
+		if (!source && !(s.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (s.format & RSE::ARRAY_FORMAT_NORMAL) && !(s.format & RSE::ARRAY_FORMAT_TANGENT)) {
 			sd.vertex_data.resize(sd.vertex_data.size() - sizeof(uint16_t) * 2);
 		}
 	}
 	if (s.attribute_buffer.is_valid()) {
-		sd.attribute_data = RD::get_singleton()->buffer_get_data(s.attribute_buffer);
+		sd.attribute_data = source ? source->attribute_data : RD::get_singleton()->buffer_get_data(s.attribute_buffer);
 	}
 	if (s.skin_buffer.is_valid()) {
-		sd.skin_data = RD::get_singleton()->buffer_get_data(s.skin_buffer);
+		sd.skin_data = source ? source->skin_data : RD::get_singleton()->buffer_get_data(s.skin_buffer);
 	}
 	sd.vertex_count = s.vertex_count;
 	sd.index_count = s.index_count;
 	sd.primitive = s.primitive;
 
 	if (sd.index_count) {
-		sd.index_data = RD::get_singleton()->buffer_get_data(s.index_buffer);
+		sd.index_data = source ? source->index_data : RD::get_singleton()->buffer_get_data(s.index_buffer);
 	}
 	sd.aabb = s.aabb;
 	sd.uv_scale = s.uv_scale;
 	for (uint32_t i = 0; i < s.lod_count; i++) {
 		RenderingServerTypes::SurfaceData::LOD lod;
 		lod.edge_length = s.lods[i].edge_length;
-		lod.index_data = RD::get_singleton()->buffer_get_data(s.lods[i].index_buffer);
+		lod.index_data = source ? source->lods[i].index_data : RD::get_singleton()->buffer_get_data(s.lods[i].index_buffer);
 		sd.lods.push_back(lod);
 	}
 
@@ -680,7 +720,7 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
 
 	if (s.blend_shape_buffer.is_valid()) {
-		sd.blend_shape_data = RD::get_singleton()->buffer_get_data(s.blend_shape_buffer);
+		sd.blend_shape_data = source ? source->blend_shape_data : RD::get_singleton()->buffer_get_data(s.blend_shape_buffer);
 	}
 
 	return sd;

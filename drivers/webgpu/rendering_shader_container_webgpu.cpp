@@ -1405,6 +1405,10 @@ bool RenderingShaderContainerWebGPU::_set_code_from_spirv(const ReflectShader &p
 		// value-compatible legal ones; the driver mirrors the substitution
 		// when the texture is created.
 		spirv = spirv_preprocess::substitute_storage_image_formats(spirv);
+		// The pinned Tint validates sampled-image types before dead-code
+		// elimination. Apply the vendored legalization pass for glslang's
+		// separate depth texture / comparison sampler combinations.
+		spirv = spirv_preprocess::retype_sampled_image_results(spirv);
 		// NonWritable on function-local variables is another 1.4-legal
 		// glslang hint that Tint's reader rejects.
 		spirv = spirv_preprocess::strip_nonwritable_on_function_vars(spirv);
@@ -1453,13 +1457,34 @@ bool RenderingShaderContainerWebGPU::_set_code_from_spirv(const ReflectShader &p
 			ERR_FAIL_COND_V(spirv_file.is_null(), false);
 			spirv_file->store_buffer(spirv.ptr(), spirv.size());
 		}
+		// Tint's texture lowering cannot handle all opaque image parameters
+		// emitted by glslang for the scene lighting helpers. Inline calls and
+		// remove dead branches at bake time. Unoptimized inlining alone leaves
+		// huge unused lighting bodies that can exhaust the browser compiler.
+		String spirv_opt = OS::get_singleton()->get_environment("GODOT_SPIRV_OPT_PATH");
+		if (spirv_opt.is_empty()) {
+			spirv_opt = OS::get_singleton()->get_executable_path().get_base_dir().path_join("spirv-opt");
+		}
+		const String inline_path = spirv_path + ".inline";
+		List<String> inline_args;
+		inline_args.push_back("--merge-return");
+		inline_args.push_back("-O");
+		inline_args.push_back(spirv_path);
+		inline_args.push_back("-o");
+		inline_args.push_back(inline_path);
+		String inline_output;
+		int inline_exit = -1;
+		Error inline_error = OS::get_singleton()->execute(spirv_opt, inline_args, &inline_output, &inline_exit, true);
+		ERR_FAIL_COND_V_MSG(inline_error != OK || inline_exit != 0, false,
+				"WebGPU shader optimization failed. Set GODOT_SPIRV_OPT_PATH to spirv-opt: " + inline_output);
+		ERR_FAIL_COND_V(DirAccess::rename_absolute(inline_path, spirv_path) != OK, false);
 		if (OS::get_singleton()->has_environment("GODOT_WEBGPU_DUMP_SPV")) {
 			// Keep a copy of every module exactly as handed to tint (the
 			// translator-adoption corpus harness works on these).
 			const String dump_dir = OS::get_singleton()->get_environment("GODOT_WEBGPU_DUMP_SPV");
 			Ref<FileAccess> dump = FileAccess::open(dump_dir.path_join(spirv_path.get_file()), FileAccess::WRITE);
 			if (dump.is_valid()) {
-				dump->store_buffer(spirv.ptr(), spirv.size());
+				dump->store_buffer(FileAccess::get_file_as_bytes(spirv_path));
 			}
 		}
 

@@ -343,6 +343,7 @@ void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_
 				pixel_size = 4;
 				break;
 			case WGPUTextureFormat_RGBA16Float:
+			case WGPUTextureFormat_RGBA16Sint:
 			case WGPUTextureFormat_RG32Uint:
 			case WGPUTextureFormat_RG32Sint:
 				pixel_size = 8;
@@ -1588,6 +1589,8 @@ RenderingDeviceDriver::BufferID RenderingDeviceDriverWebGPU::buffer_create(uint6
 	BufferInfo *buffer = memnew(BufferInfo);
 	buffer->buffer = wgpu_buffer;
 	buffer->size = alloc_size;
+	buffer->logical_size = p_size;
+	buffer->staging_upload = p_allocation_type == MEMORY_ALLOCATION_TYPE_CPU && p_usage == BUFFER_USAGE_TRANSFER_FROM_BIT;
 	buffer->creation_epoch = xr_import_epoch;
 	if (dynamic) {
 		buffer->dynamic = true;
@@ -1748,6 +1751,13 @@ void RenderingDeviceDriverWebGPU::buffer_unmap(BufferID p_buffer) {
 	WEBGPU_MAIN_THREAD_GUARD(buffer_unmap(p_buffer));
 	BufferInfo *buffer = (BufferInfo *)p_buffer.id;
 	ERR_FAIL_NULL(buffer->shadow);
+	if (buffer->staging_upload) {
+		// Buffer/texture copy commands already collect the exact source
+		// ranges and flush them before submission. Unmapping a transfer
+		// worker after every small asset must not also upload its entire
+		// 16 MiB allocation: this amplified one game boot past 40 GiB.
+		return;
+	}
 	_counted_write_buffer(buffer->buffer, 0, buffer->shadow, buffer->size);
 }
 
@@ -1801,7 +1811,7 @@ static WGPUTextureFormat _wgpu_storage_substitute(WGPUTextureFormat p_format) {
 		case WGPUTextureFormat_RG8Unorm:
 			return WGPUTextureFormat_RGBA8Unorm;
 		case WGPUTextureFormat_RG16Sint:
-			return WGPUTextureFormat_RG32Sint;
+			return WGPUTextureFormat_RGBA16Sint;
 		case WGPUTextureFormat_R16Uint:
 			return WGPUTextureFormat_R32Uint;
 		default:
@@ -2462,6 +2472,20 @@ void RenderingDeviceDriverWebGPU::_flush_pending_shadow_writes() {
 	pending_shadow_writes.clear();
 }
 
+void RenderingDeviceDriverWebGPU::_copy_buffer_region(WGPUCommandEncoder p_encoder, BufferInfo *p_src, BufferInfo *p_dst, const BufferCopyRegion &p_region) {
+	ERR_FAIL_COND_MSG((p_region.src_offset | p_region.dst_offset) & 3ull, "WebGPU buffer copies require four-byte-aligned offsets.");
+	uint64_t size = p_region.size;
+	if (size & 3ull) {
+		// Odd counts of 16-bit indices end halfway through a word. Both GPU
+		// allocations have padding, so copying the final padded word is safe.
+		// Never widen an interior update into the next live index/value.
+		ERR_FAIL_COND_MSG(p_region.dst_offset + size != p_dst->logical_size, "An unaligned WebGPU copy must end at the logical buffer boundary.");
+		size = (size + 3ull) & ~3ull;
+	}
+	ERR_FAIL_COND(p_region.src_offset + size > p_src->size || p_region.dst_offset + size > p_dst->size);
+	wgpuCommandEncoderCopyBufferToBuffer(p_encoder, p_src->buffer, p_region.src_offset, p_dst->buffer, p_region.dst_offset, size);
+}
+
 void RenderingDeviceDriverWebGPU::command_copy_buffer(CommandBufferID p_cmd_buffer, BufferID p_src_buffer, BufferID p_dst_buffer, VectorView<BufferCopyRegion> p_regions) {
 		// The engine keeps staging buffers persistently mapped and never calls
 	// unmap (Vulkan memory is coherent), so the shadow's bytes have not
@@ -2525,7 +2549,7 @@ void RenderingDeviceDriverWebGPU::command_copy_buffer(CommandBufferID p_cmd_buff
 				const uint64_t dst_offset = region.dst_offset & ~3ull;
 				const uint64_t write_size = (region.size + (region.dst_offset - dst_offset) + 3ull) & ~3ull;
 				if (dst_offset + write_size > dst->size) {
-					wgpuCommandEncoderCopyBufferToBuffer(cb_fallback->encoder, src_sync->buffer, region.src_offset, dst->buffer, region.dst_offset, region.size);
+					_copy_buffer_region(cb_fallback->encoder, src_sync, dst, region);
 				}
 			}
 			return;
@@ -2536,7 +2560,7 @@ void RenderingDeviceDriverWebGPU::command_copy_buffer(CommandBufferID p_cmd_buff
 	ERR_FAIL_NULL(cb_info->encoder);
 	for (uint32_t i = 0; i < p_regions.size(); i++) {
 		const BufferCopyRegion &region = p_regions[i];
-		wgpuCommandEncoderCopyBufferToBuffer(cb_info->encoder, ((BufferInfo *)p_src_buffer.id)->buffer, region.src_offset, ((BufferInfo *)p_dst_buffer.id)->buffer, region.dst_offset, region.size);
+		_copy_buffer_region(cb_info->encoder, (BufferInfo *)p_src_buffer.id, (BufferInfo *)p_dst_buffer.id, region);
 	}
 }
 
@@ -3241,16 +3265,11 @@ RenderingDeviceDriver::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_
 			ERR_FAIL_V_MSG(ShaderID(), "Shader requires f16, which the WebGPU device does not have enabled.");
 		}
 
-		WGPUShaderSourceWGSL wgsl_source = WGPU_SHADER_SOURCE_WGSL_INIT;
-		wgsl_source.code = { (const char *)wgsl.ptr(), code_decompressed_size };
-		WGPUShaderModuleDescriptor module_desc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
-		module_desc.nextInChain = &wgsl_source.chain;
-		WGPUShaderModule module = wgpuDeviceCreateShaderModule(device, &module_desc);
-		if (module == nullptr) {
-			shader_free(ShaderID(shader));
-			ERR_FAIL_V_MSG(ShaderID(), vformat("Failed to create a WebGPU shader module for stage #%d.", i));
-		}
-		shader->modules.push_back(module);
+		// Registration creates layouts, not browser compiler work. Godot registers
+		// many variants that are never drawn; eager WGSL parsing can saturate the
+		// Dawn wire and trip the GPU watchdog before the first interactive frame.
+		shader->modules.push_back(nullptr);
+		shader->pending_module_code.push_back(wgsl);
 		shader->module_stages.push_back((ShaderStage)stage.shader_stage);
 	}
 
@@ -3721,9 +3740,12 @@ void RenderingDeviceDriverWebGPU::shader_destroy_modules(ShaderID p_shader) {
 	WEBGPU_MAIN_THREAD_GUARD(shader_destroy_modules(p_shader));
 	ShaderInfo *shader = (ShaderInfo *)p_shader.id;
 	for (WGPUShaderModule module : shader->modules) {
-		wgpuShaderModuleRelease(module);
+		if (module != nullptr) {
+			wgpuShaderModuleRelease(module);
+		}
 	}
 	shader->modules.clear();
+	shader->pending_module_code.clear();
 	shader->module_stages.clear();
 }
 
@@ -4582,6 +4604,24 @@ void RenderingDeviceDriverWebGPU::command_render_draw_indirect(CommandBufferID p
 	}
 }
 
+void RenderingDeviceDriverWebGPU::command_render_draw_indexed_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) {
+	CommandBufferInfo *cb_info = (CommandBufferInfo *)p_cmd_buffer.id;
+	ERR_FAIL_NULL(cb_info->render_pass_encoder);
+	_flush_bind_groups(cb_info);
+	for (uint32_t i = 0; i < p_draw_count; i++) {
+		if (cb_info->render_bundleable) {
+			RenderCommandRecord rec;
+			memset(&rec, 0, sizeof(rec));
+			rec.type = RenderCommandRecord::TYPE_DRAW_INDEXED_INDIRECT;
+			rec.draw_indirect.buffer = ((BufferInfo *)p_indirect_buffer.id)->buffer;
+			rec.draw_indirect.offset = p_offset + i * p_stride;
+			_record_render_command(cb_info, rec);
+		} else {
+			wgpuRenderPassEncoderDrawIndexedIndirect(cb_info->render_pass_encoder, ((BufferInfo *)p_indirect_buffer.id)->buffer, p_offset + i * p_stride);
+		}
+	}
+}
+
 void RenderingDeviceDriverWebGPU::command_render_bind_vertex_buffers(CommandBufferID p_cmd_buffer, uint32_t p_binding_count, const BufferID *p_buffers, const uint64_t *p_offsets, uint64_t p_dynamic_offsets) {
 	CommandBufferInfo *cb_info = (CommandBufferInfo *)p_cmd_buffer.id;
 	ERR_FAIL_NULL(cb_info->render_pass_encoder);
@@ -4688,9 +4728,29 @@ static void _specialization_constants_to_wgpu(const HashSet<uint32_t> &p_module_
 	}
 }
 
+bool RenderingDeviceDriverWebGPU::_ensure_shader_modules(const ShaderInfo *p_shader) {
+	for (uint32_t i = 0; i < p_shader->modules.size(); i++) {
+		if (p_shader->modules[i] != nullptr) {
+			continue;
+		}
+		const Vector<uint8_t> &code = p_shader->pending_module_code[i];
+		ERR_FAIL_COND_V(code.is_empty(), false);
+		WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+		source.code = { (const char *)code.ptr(), (size_t)code.size() - 1 };
+		WGPUShaderModuleDescriptor descriptor = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+		descriptor.label = { p_shader->name.get_data(), WGPU_STRLEN };
+		descriptor.nextInChain = &source.chain;
+		p_shader->modules[i] = wgpuDeviceCreateShaderModule(device, &descriptor);
+		ERR_FAIL_NULL_V_MSG(p_shader->modules[i], false, "Failed to create a WebGPU shader module.");
+		p_shader->pending_module_code[i].clear();
+	}
+	return true;
+}
+
 // Builds the pipeline object. Split out from render_pipeline_create so the
 // work can happen at first bind instead of at creation.
 WGPURenderPipeline RenderingDeviceDriverWebGPU::_build_render_pipeline(const ShaderInfo *shader, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, PipelineRasterizationState p_rasterization_state, PipelineMultisampleState p_multisample_state, PipelineDepthStencilState p_depth_stencil_state, PipelineColorBlendState p_blend_state, VectorView<int32_t> p_color_attachments, BitField<PipelineDynamicStateFlags> p_dynamic_state, RenderPassID p_render_pass, uint32_t p_render_subpass, VectorView<PipelineSpecializationConstant> p_specialization_constants, PipelineAsyncTicket *p_async_ticket) {
+	ERR_FAIL_COND_V(!_ensure_shader_modules(shader), nullptr);
 	const RenderPassInfo *pass = (const RenderPassInfo *)p_render_pass.id;
 
 	WGPUPrimitiveTopology topology;
@@ -4948,7 +5008,7 @@ void RenderingDeviceDriverWebGPU::_pump_pipeline_warm_queue() {
 	// creation burst did) - then drop to a trickle.
 	const uint32_t warm_per_frame = present_count < 900 ? 16u : 2u;
 	uint32_t kicked = 0;
-	while (kicked < warm_per_frame && pipeline_warm_queue.size() > 0) {
+	while (kicked < warm_per_frame && g_warm_inflight < 4 && pipeline_warm_queue.size() > 0) {
 		PipelineInfo *pipeline = pipeline_warm_queue[0];
 		pipeline_warm_queue.remove_at(0);
 		if (pipeline->async_ticket != nullptr || pipeline->shader == nullptr || pipeline->shader->modules.is_empty()) {
@@ -5050,6 +5110,7 @@ RenderingDeviceDriver::PipelineID RenderingDeviceDriverWebGPU::compute_pipeline_
 }
 
 WGPUComputePipeline RenderingDeviceDriverWebGPU::_create_compute_pipeline(const ShaderInfo *p_shader, VectorView<PipelineSpecializationConstant> p_specialization_constants, PipelineAsyncTicket *p_async_ticket) {
+	ERR_FAIL_COND_V(!_ensure_shader_modules(p_shader), nullptr);
 	LocalVector<CharString> constant_keys;
 	LocalVector<WGPUConstantEntry> constants;
 	if (p_shader->module_override_ids.size() > 0) {

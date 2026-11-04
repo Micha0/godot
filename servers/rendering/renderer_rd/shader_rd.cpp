@@ -337,9 +337,9 @@ void ShaderRD::_build_variant_code(StringBuilder &builder, uint32_t p_variant, c
 }
 
 Vector<String> ShaderRD::_build_variant_stage_sources(uint32_t p_variant, CompileData p_data) {
-	if (!variants_enabled[p_variant]) {
-		return Vector<String>(); // Variant is disabled, return.
-	}
+	// Source generation is also used by the export baker for target variants
+	// disabled on the editor's device. Runtime compilation checks enabledness
+	// in _compile_variant before calling this helper.
 
 	Vector<String> stage_sources;
 	stage_sources.resize(RD::SHADER_STAGE_MAX);
@@ -625,6 +625,7 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	if (f.is_null()) {
 		const String &sha1 = _version_get_sha1(p_version);
 		print_verbose(vformat("Shader cache miss for %s", name.path_join(group_sha256[p_group]).path_join(sha1)));
+
 		return false;
 	}
 

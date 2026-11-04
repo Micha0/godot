@@ -232,6 +232,21 @@ static RenderingDeviceCommons::DataFormat spv_image_format_to_data_format(const 
 	return RDC::DATA_FORMAT_MAX;
 }
 
+static RenderingDeviceCommons::TextureType _spv_image_dim_to_texture_type(SpvDim p_dim, bool p_arrayed) {
+	switch (p_dim) {
+		case SpvDim1D:
+			return p_arrayed ? RenderingDeviceCommons::TEXTURE_TYPE_1D_ARRAY : RenderingDeviceCommons::TEXTURE_TYPE_1D;
+		case SpvDim2D:
+			return p_arrayed ? RenderingDeviceCommons::TEXTURE_TYPE_2D_ARRAY : RenderingDeviceCommons::TEXTURE_TYPE_2D;
+		case SpvDim3D:
+			return RenderingDeviceCommons::TEXTURE_TYPE_3D;
+		case SpvDimCube:
+			return p_arrayed ? RenderingDeviceCommons::TEXTURE_TYPE_CUBE_ARRAY : RenderingDeviceCommons::TEXTURE_TYPE_CUBE;
+		default:
+			return RenderingDeviceCommons::TEXTURE_TYPE_MAX;
+	}
+}
+
 Error RenderingShaderContainer::reflect_spirv(const String &p_shader_name, Span<RDC::ShaderStageSPIRVData> p_spirv, ReflectShader &r_shader) {
 	ReflectShader &reflection = r_shader;
 
@@ -440,6 +455,7 @@ Error RenderingShaderContainer::reflect_spirv(const String &p_shader_name, Span<
 
 					if (is_image) {
 						uniform.image.format = spv_image_format_to_data_format(binding.image.image_format);
+						uniform.image.type = _spv_image_dim_to_texture_type(binding.image.dim, binding.image.arrayed);
 					}
 
 					uniform.binding = binding.binding;
@@ -681,6 +697,8 @@ void RenderingShaderContainer::set_from_shader_reflection(const ReflectShader &p
 			binding_data.stages = uint32_t(uniform.stages);
 			binding_data.length = uniform.length;
 			binding_data.writable = uint32_t(uniform.writable);
+			binding_data.texture_type = uniform.image.type;
+			binding_data.texture_format = uniform.image.format;
 			reflection_binding_set_uniforms_data.push_back(binding_data);
 		}
 
@@ -740,6 +758,8 @@ RenderingDeviceCommons::ShaderReflection RenderingShaderContainer::get_shader_re
 			RDC::ShaderUniform &uniform = uniform_set.ptrw()[j];
 			uniform.type = RDC::UniformType(binding.type);
 			uniform.writable = binding.writable;
+			uniform.texture_type = binding.texture_type;
+			uniform.texture_format = binding.texture_format;
 			uniform.length = binding.length;
 			uniform.binding = binding.binding;
 			uniform.stages = binding.stages;

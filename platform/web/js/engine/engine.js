@@ -62,16 +62,16 @@ const Engine = (function () {
 
 	/**
 	 * Request a WebGPU device ahead of engine start-up (async browser API) and
-	 * stash it on the runtime environment; resolves after logging the WebGL
-	 * fallback when WebGPU is unavailable.
+	 * stash it on the runtime environment. A WebGPU export fails explicitly
+	 * when its requested graphics backend is unavailable.
 	 * @ignore
 	 */
 	function initWebGPUDevice(config, rtenv) {
-		if (!config.experimentalWebGPU || !navigator['gpu']) {
-			if (config.experimentalWebGPU) {
-				console.warn('WebGPU is not available in this browser; falling back to WebGL.'); // eslint-disable-line no-console
-			}
+		if (!config.experimentalWebGPU) {
 			return Promise.resolve();
+		}
+		if (!navigator['gpu']) {
+			return Promise.reject(new Error('WebGPU is not available in this browser.'));
 		}
 		// Ask for the discrete GPU. Without a preference the browser is free
 		// to pick the power-saving adapter, which on a hybrid-graphics laptop
@@ -79,7 +79,7 @@ const Engine = (function () {
 		const adapterOptions = { 'powerPreference': 'high-performance' };
 		return navigator['gpu']['requestAdapter'](adapterOptions).then(function (adapter) {
 			if (!adapter) {
-				return null;
+				throw new Error('No WebGPU adapter is available.');
 			}
 			// Request the adapter's own limits for the values the engine's
 			// renderer exceeds under the defaults.
@@ -88,6 +88,8 @@ const Engine = (function () {
 				'maxSampledTexturesPerShaderStage',
 				'maxSamplersPerShaderStage',
 				'maxUniformBuffersPerShaderStage',
+				'maxStorageBuffersPerShaderStage',
+				'maxInterStageShaderVariables',
 				'maxStorageTexturesPerShaderStage',
 				'maxBindingsPerBindGroup',
 				'maxStorageBufferBindingSize',
@@ -142,14 +144,8 @@ const Engine = (function () {
 				requiredFeatures.push('texture-compression-astc');
 			}
 			return adapter['requestDevice']({ 'requiredLimits': requiredLimits, 'requiredFeatures': requiredFeatures });
-		}).catch(function () {
-			return null;
 		}).then(function (device) {
-			if (device) {
-				rtenv['preinitializedWebGPUDevice'] = device;
-			} else {
-				console.warn('WebGPU adapter or device request failed; falling back to WebGL.'); // eslint-disable-line no-console
-			}
+			rtenv['preinitializedWebGPUDevice'] = device;
 		});
 	}
 

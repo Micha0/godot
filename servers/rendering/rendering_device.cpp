@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "rendering_device.h"
+#include "rendering_device_shader_cache.h"
 #include "rendering_device.compat.inc"
 
 #include "core/config/engine.h"
@@ -10214,7 +10215,7 @@ Vector<uint8_t> RenderingDevice::_shader_compile_binary_from_spirv(const Ref<RDS
 		stage_data.push_back(sd);
 	}
 
-	return shader_compile_binary_from_spirv(stage_data, p_shader_name);
+	return RDShaderCache::compile(this, stage_data, p_shader_name);
 }
 
 RID RenderingDevice::_shader_create_from_spirv(const Ref<RDShaderSPIRV> &p_spirv, const String &p_shader_name) {
@@ -10233,7 +10234,9 @@ RID RenderingDevice::_shader_create_from_spirv(const Ref<RDShaderSPIRV> &p_spirv
 		}
 		stage_data.push_back(sd);
 	}
-	return shader_create_from_spirv(stage_data);
+	const Vector<uint8_t> bytecode = RDShaderCache::compile(this, stage_data, p_shader_name);
+	ERR_FAIL_COND_V(bytecode.is_empty(), RID());
+	return shader_create_from_bytecode(bytecode);
 }
 
 RID RenderingDevice::_uniform_set_create(const TypedArray<RDUniform> &p_uniforms, RID p_shader, uint32_t p_shader_set) {

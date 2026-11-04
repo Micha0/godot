@@ -76,6 +76,9 @@ private:
 
 	struct Mesh {
 		struct Surface {
+			// WebGPU cannot synchronously map GPU buffers. Keep the authored
+			// source for mesh queries, collision construction and CPU rig edits.
+			LocalVector<RenderingServerTypes::SurfaceData> cpu_source;
 			RSE::PrimitiveType primitive = RSE::PRIMITIVE_POINTS;
 			uint64_t format = 0;
 

@@ -49,6 +49,8 @@ private:
 	struct BufferInfo {
 		WGPUBuffer buffer = nullptr;
 		uint64_t size = 0;
+		uint64_t logical_size = 0;
+		bool staging_upload = false;
 		// Dynamic (persistently mapped) buffers hold one slice per frame in
 		// flight; binds select the slice with a dynamic offset of
 		// frame_idx * slice_stride (stride is alignment-padded, the binding
@@ -64,7 +66,8 @@ private:
 		uint32_t frame_idx = 0;
 		// CPU-visible buffers keep a malloc'd shadow: WebGPU has no
 		// synchronous map, so buffer_map() returns the shadow and
-		// buffer_unmap() flushes it with wgpuQueueWriteBuffer (which executes
+		// copies flush staging regions; buffer_unmap() flushes other CPU buffers
+		// with wgpuQueueWriteBuffer (which executes
 		// before any subsequently submitted command buffer, matching the
 		// engine's staging semantics). Downloads are not supported yet.
 		uint8_t *shadow = nullptr;
@@ -117,7 +120,8 @@ private:
 		// Shader class name, used as the Dawn object label so validation
 		// messages identify the offender.
 		CharString name;
-		LocalVector<WGPUShaderModule> modules;
+		mutable LocalVector<WGPUShaderModule> modules;
+		mutable LocalVector<Vector<uint8_t>> pending_module_code;
 		LocalVector<ShaderStage> module_stages;
 		LocalVector<WGPUBindGroupLayout> bind_group_layouts;
 		WGPUPipelineLayout pipeline_layout = nullptr;
@@ -662,6 +666,7 @@ public:
 	virtual void command_clear_depth_stencil_texture(CommandBufferID p_cmd_buffer, TextureID p_texture, TextureLayout p_texture_layout, float p_depth, uint8_t p_stencil, const TextureSubresourceRange &p_subresources) override { ERR_FAIL_MSG(UNIMPLEMENTED); }
 	virtual void command_copy_buffer_to_texture(CommandBufferID p_cmd_buffer, BufferID p_src_buffer, TextureID p_dst_texture, TextureLayout p_dst_texture_layout, VectorView<BufferTextureCopyRegion> p_regions) override;
 	virtual void command_copy_texture_to_buffer(CommandBufferID p_cmd_buffer, TextureID p_src_texture, TextureLayout p_src_texture_layout, BufferID p_dst_buffer, VectorView<BufferTextureCopyRegion> p_regions) override;
+	bool _ensure_shader_modules(const ShaderInfo *p_shader);
 	WGPURenderPipeline _build_render_pipeline(const ShaderInfo *shader, VertexFormatID p_vertex_format, RenderPrimitive p_render_primitive, PipelineRasterizationState p_rasterization_state, PipelineMultisampleState p_multisample_state, PipelineDepthStencilState p_depth_stencil_state, PipelineColorBlendState p_blend_state, VectorView<int32_t> p_color_attachments, BitField<PipelineDynamicStateFlags> p_dynamic_state, RenderPassID p_render_pass, uint32_t p_render_subpass, VectorView<PipelineSpecializationConstant> p_specialization_constants, PipelineAsyncTicket *p_async_ticket = nullptr);
 	WGPUComputePipeline _create_compute_pipeline(const ShaderInfo *p_shader, VectorView<PipelineSpecializationConstant> p_specialization_constants, PipelineAsyncTicket *p_async_ticket = nullptr);
 	bool _ensure_render_pipeline(PipelineInfo *p_pipeline);
@@ -729,6 +734,7 @@ public:
 		}
 	};
 	LocalVector<PendingShadowWrite> pending_shadow_writes;
+	void _copy_buffer_region(WGPUCommandEncoder p_encoder, BufferInfo *p_src, BufferInfo *p_dst, const BufferCopyRegion &p_region);
 	void _upload_shadow_region(BufferInfo *p_buffer, uint64_t p_offset, uint64_t p_size);
 	void _flush_pending_shadow_writes();
 
@@ -751,7 +757,7 @@ public:
 	virtual void command_bind_render_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) override;
 	virtual void command_render_draw(CommandBufferID p_cmd_buffer, uint32_t p_vertex_count, uint32_t p_instance_count, uint32_t p_base_vertex, uint32_t p_first_instance) override;
 	virtual void command_render_draw_indexed(CommandBufferID p_cmd_buffer, uint32_t p_index_count, uint32_t p_instance_count, uint32_t p_first_index, int32_t p_vertex_offset, uint32_t p_first_instance) override;
-	virtual void command_render_draw_indexed_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) override { ERR_FAIL_MSG(UNIMPLEMENTED); }
+	virtual void command_render_draw_indexed_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) override;
 	virtual void command_render_draw_indexed_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) override { ERR_FAIL_MSG(UNIMPLEMENTED); }
 	virtual void command_render_draw_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) override;
 	virtual void command_render_draw_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) override { ERR_FAIL_MSG(UNIMPLEMENTED); }

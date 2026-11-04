@@ -2,6 +2,7 @@
 #[vertex]
 
 #version 450
+#extension GL_EXT_samplerless_texture_functions : require
 
 #VERSION_DEFINES
 
@@ -18,12 +19,13 @@ void main() {
 #[fragment]
 
 #version 450
+#extension GL_EXT_samplerless_texture_functions : require
 
 #VERSION_DEFINES
 
 layout(location = 0) in vec2 uv_interp;
 
-layout(set = 0, binding = 0) uniform sampler2DMS source_depth;
+layout(set = 0, binding = 0) uniform texture2DMS source_depth;
 
 layout(push_constant, std430) uniform Params {
     ivec2 pad;

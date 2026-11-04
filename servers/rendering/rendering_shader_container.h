@@ -166,6 +166,7 @@ protected:
 
 	struct ReflectImageTraits {
 		RDC::DataFormat format = RDC::DATA_FORMAT_MAX;
+		RDC::TextureType type = RDC::TEXTURE_TYPE_MAX;
 	};
 
 	struct ReflectUniform : ReflectSymbol<SpvReflectDescriptorBinding> {
