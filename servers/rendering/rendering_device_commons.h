@@ -1030,6 +1030,14 @@ public:
 		SUPPORTS_FRAGMENT_SHADER_WITH_ONLY_SIDE_EFFECTS,
 		SUPPORTS_BUFFER_DEVICE_ADDRESS,
 		SUPPORTS_IMAGE_ATOMIC_32_BIT,
+		// Read-write storage image access in formats beyond 32-bit
+		// single-channel (e.g. rgba16f); WebGPU restricts read_write to
+		// r32float/r32uint/r32sint.
+		SUPPORTS_READ_WRITE_STORAGE_IMAGES_ANY_FORMAT,
+		// Sampling a texture through a shared view of a different but
+		// bit-compatible format (e.g. R32_UINT data read as
+		// E5B9G9R9_UFLOAT); WebGPU allows only sRGB/linear view pairs.
+		SUPPORTS_TEXTURE_FORMAT_REINTERPRETATION,
 		SUPPORTS_VULKAN_MEMORY_MODEL,
 		SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE,
 		SUPPORTS_POINT_SIZE,
@@ -1116,9 +1124,11 @@ public:
 		uint32_t binding = 0;
 		BitField<ShaderStage> stages = {};
 		uint32_t length = 0; // Size of arrays (in total elements), or ubos (in bytes * total elements).
+		TextureType texture_type = TEXTURE_TYPE_MAX;
+		DataFormat texture_format = DATA_FORMAT_MAX;
 
 		bool operator!=(const ShaderUniform &p_other) const {
-			return binding != p_other.binding || type != p_other.type || writable != p_other.writable || stages != p_other.stages || length != p_other.length;
+			return binding != p_other.binding || type != p_other.type || writable != p_other.writable || stages != p_other.stages || length != p_other.length || texture_type != p_other.texture_type || texture_format != p_other.texture_format;
 		}
 
 		bool operator<(const ShaderUniform &p_other) const {
@@ -1136,6 +1146,12 @@ public:
 			}
 			if (length != p_other.length) {
 				return length < p_other.length;
+			}
+			if (texture_type != p_other.texture_type) {
+				return texture_type < p_other.texture_type;
+			}
+			if (texture_format != p_other.texture_format) {
+				return texture_format < p_other.texture_format;
 			}
 			return false;
 		}

@@ -76,6 +76,8 @@ protected:
 		uint32_t stages = 0;
 		uint32_t length = 0; // Size of arrays (in total elements), or UBOs (in bytes * total elements).
 		uint32_t writable = 0;
+		RDC::TextureType texture_type = RDC::TEXTURE_TYPE_MAX;
+		RDC::DataFormat texture_format = RDC::DATA_FORMAT_MAX;
 
 		bool operator<(const ReflectionBindingData &p_other) const {
 			return binding < p_other.binding;
@@ -310,5 +312,5 @@ class RenderingShaderContainerFormat : public RenderingDeviceCommons {
 public:
 	virtual Ref<RenderingShaderContainer> create_container() const = 0;
 	virtual ShaderLanguageVersion get_shader_language_version() const = 0;
-	virtual ShaderSpirvVersion get_shader_spirv_version() const = 0;
+	virtual ShaderSpirvVersion get_shader_spirv_version(ShaderStage p_stage) const = 0;
 };
