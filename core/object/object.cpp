@@ -2539,6 +2539,7 @@ void ObjectDB::cleanup() {
 			// that overrides any of those methods, it'd not be OK to call them at this point,
 			// now the scripting languages have already been terminated.
 			MethodBind *node_get_path = ClassDB::get_method("Node", "get_path");
+			MethodBind *node_is_inside_tree = ClassDB::get_method("Node", "is_inside_tree");
 			MethodBind *resource_get_path = ClassDB::get_method("Resource", "get_path");
 			Callable::CallError call_error;
 
@@ -2548,7 +2549,14 @@ void ObjectDB::cleanup() {
 
 					String extra_info;
 					if (obj->is_class("Node")) {
-						extra_info = " - Node path: " + String(node_get_path->call(obj, nullptr, 0, call_error));
+						// Detached nodes have no scene path. Calling get_path() on
+						// them emits an error while ObjectDB's lock is held, which
+						// can re-enter ObjectDB through editor error callbacks.
+						if (bool(node_is_inside_tree->call(obj, nullptr, 0, call_error))) {
+							extra_info = " - Node path: " + String(node_get_path->call(obj, nullptr, 0, call_error));
+						} else {
+							extra_info = " - Detached node";
+						}
 					}
 					if (obj->is_class("Resource")) {
 						extra_info = " - Resource path: " + String(resource_get_path->call(obj, nullptr, 0, call_error));
