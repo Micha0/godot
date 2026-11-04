@@ -270,6 +270,18 @@ def configure(env: "SConsEnvironment"):
         # See https://emscripten.org/docs/tools_reference/settings_reference.html#gl-enable-get-proc-address
         env.Append(LINKFLAGS=["-sGL_ENABLE_GET_PROC_ADDRESS=0"])
 
+    if env["webgpu"]:
+        # The RenderingDevice stack and the Forward Mobile renderer are always
+        # compiled in 4.7, but only the native platforms define these. The
+        # WebGPU driver provides the missing RD driver for the web platform.
+        env.AppendUnique(CPPDEFINES=["WEBGPU_ENABLED", "RD_ENABLED", "MOBILE_RD_ENABLED"])
+        # The vendored remote port pins a newer emdawnwebgpu than the one bundled
+        # with the Emscripten toolchain (the port is decoupled from the compiler
+        # version); see the port file for the pinned release.
+        port = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "misc", "webgpu_scripts", "emdawnwebgpu.remoteport.py")).replace("\\", "/")
+        env.Append(CCFLAGS=["--use-port=" + port])
+        env.Append(LINKFLAGS=["--use-port=" + port])
+
     if env["javascript_eval"]:
         env.Append(CPPDEFINES=["JAVASCRIPT_EVAL_ENABLED"])
 

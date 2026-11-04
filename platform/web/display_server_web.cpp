@@ -50,6 +50,13 @@
 #include "drivers/gles3/rasterizer_gles3.h"
 #endif
 
+#ifdef WEBGPU_ENABLED
+#include "drivers/webgpu/rendering_context_driver_webgpu.h"
+#include "drivers/webgpu/webgpu_probe.h"
+#include "servers/rendering/rendering_device.h"
+#include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
+#endif
+
 #include <emscripten.h>
 #include <png.h>
 
@@ -1006,6 +1013,9 @@ Vector<String> DisplayServerWeb::get_rendering_drivers_func() {
 #ifdef GLES3_ENABLED
 	drivers.push_back("opengl3");
 #endif
+#ifdef WEBGPU_ENABLED
+	drivers.push_back("webgpu");
+#endif
 	return drivers;
 }
 
@@ -1130,6 +1140,46 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 
 	// Expose method for requesting quit.
 	godot_js_os_request_quit_cb(request_quit_callback);
+
+#ifdef WEBGPU_ENABLED
+	if (p_rendering_driver == "webgpu") {
+		// Boot the RenderingDevice stack on the main canvas, mirroring the
+		// native display servers. Every failure path tears down and falls
+		// through to the WebGL block (the canvas is still context-free).
+		static int (*volatile probe_anchor)() = &godot_webgpu_probe;
+		(void)probe_anchor;
+
+		rendering_context = memnew(RenderingContextDriverWebGPU);
+		if (rendering_context->initialize() != OK) {
+			memdelete(rendering_context);
+			rendering_context = nullptr;
+			WARN_PRINT("A WebGPU device is unavailable; falling back to WebGL 2.");
+		} else {
+			RenderingContextDriverWebGPU::WindowPlatformData wpd;
+			wpd.canvas_selector = canvas_id;
+			if (rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
+				memdelete(rendering_context);
+				rendering_context = nullptr;
+				WARN_PRINT("The WebGPU canvas surface failed; falling back to WebGL 2.");
+			} else {
+				rendering_context->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, p_resolution.x, p_resolution.y);
+				rd_window_size = Size2i(p_resolution.x, p_resolution.y);
+				rendering_device = memnew(RenderingDevice);
+				if (rendering_device->initialize(rendering_context, DisplayServerEnums::MAIN_WINDOW_ID) != OK) {
+					memdelete(rendering_device);
+					rendering_device = nullptr;
+					rendering_context->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
+					memdelete(rendering_context);
+					rendering_context = nullptr;
+					WARN_PRINT("The WebGPU rendering device failed to initialize; falling back to WebGL 2.");
+				} else {
+					rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
+					RendererCompositorRD::make_current();
+				}
+			}
+		}
+	}
+#endif
 
 #ifdef GLES3_ENABLED
 	bool webgl2_inited = false;

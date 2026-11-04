@@ -43,6 +43,9 @@ class InputEvent;
 class InputEventWithModifiers;
 class NativeMenu;
 
+class RenderingContextDriver;
+class RenderingDevice;
+
 class DisplayServerWeb : public DisplayServer {
 	GDSOFTCLASS(DisplayServerWeb, DisplayServer);
 
@@ -63,6 +66,10 @@ private:
 #ifdef GLES3_ENABLED
 	EMSCRIPTEN_WEBGL_CONTEXT_HANDLE webgl_ctx = 0;
 #endif
+
+	RenderingContextDriver *rendering_context = nullptr;
+	RenderingDevice *rendering_device = nullptr;
+	Size2i rd_window_size;
 
 	HashMap<int64_t, CharString> utterance_ids;
 
