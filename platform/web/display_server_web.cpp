@@ -1183,7 +1183,12 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 
 #ifdef GLES3_ENABLED
 	bool webgl2_inited = false;
-	if (godot_js_display_has_webgl(2)) {
+#ifdef WEBGPU_ENABLED
+	const bool rd_active = rendering_device != nullptr;
+#else
+	const bool rd_active = false;
+#endif
+	if (!rd_active && godot_js_display_has_webgl(2)) {
 		EmscriptenWebGLContextAttributes attributes;
 		emscripten_webgl_init_context_attributes(&attributes);
 		attributes.alpha = OS::get_singleton()->is_layered_allowed();
@@ -1200,7 +1205,7 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 		}
 		RasterizerGLES3::make_current(false);
 
-	} else {
+	} else if (!rd_active) {
 		OS::get_singleton()->alert(
 				"Your browser seems not to support WebGL 2.\n\n"
 				"If possible, consider updating your browser version and video card drivers.",
