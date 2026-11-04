@@ -61,6 +61,99 @@ const Engine = (function () {
 	};
 
 	/**
+	 * Request a WebGPU device ahead of engine start-up (async browser API) and
+	 * stash it on the runtime environment; resolves after logging the WebGL
+	 * fallback when WebGPU is unavailable.
+	 * @ignore
+	 */
+	function initWebGPUDevice(config, rtenv) {
+		if (!config.experimentalWebGPU || !navigator['gpu']) {
+			if (config.experimentalWebGPU) {
+				console.warn('WebGPU is not available in this browser; falling back to WebGL.'); // eslint-disable-line no-console
+			}
+			return Promise.resolve();
+		}
+		// Ask for the discrete GPU. Without a preference the browser is free
+		// to pick the power-saving adapter, which on a hybrid-graphics laptop
+		// means the integrated chip renders the whole game.
+		const adapterOptions = { 'powerPreference': 'high-performance' };
+		return navigator['gpu']['requestAdapter'](adapterOptions).then(function (adapter) {
+			if (!adapter) {
+				return null;
+			}
+			// Request the adapter's own limits for the values the engine's
+			// renderer exceeds under the defaults.
+			const requiredLimits = {};
+			[
+				'maxSampledTexturesPerShaderStage',
+				'maxSamplersPerShaderStage',
+				'maxUniformBuffersPerShaderStage',
+				'maxStorageTexturesPerShaderStage',
+				'maxBindingsPerBindGroup',
+				'maxStorageBufferBindingSize',
+				'maxUniformBufferBindingSize',
+				'maxBufferSize',
+				'maxColorAttachmentBytesPerSample',
+				'maxComputeInvocationsPerWorkgroup',
+				'maxComputeWorkgroupSizeX',
+				'maxComputeWorkgroupSizeY',
+				'maxComputeWorkgroupSizeZ',
+				'maxComputeWorkgroupStorageSize',
+			].forEach((name) => {
+				if (adapter['limits'] && adapter['limits'][name] !== undefined) {
+					requiredLimits[name] = adapter['limits'][name];
+				}
+			});
+			const requiredFeatures = [];
+			if (adapter['features'] && adapter['features'].has('float32-filterable')) {
+				requiredFeatures.push('float32-filterable');
+			}
+			if (adapter['features'] && adapter['features'].has('shader-f16')) {
+				requiredFeatures.push('shader-f16');
+			}
+			if (adapter['features'] && adapter['features'].has('subgroups')) {
+				requiredFeatures.push('subgroups');
+			}
+			if (adapter['features'] && adapter['features'].has('timestamp-query')) {
+				requiredFeatures.push('timestamp-query');
+			}
+			if (adapter['features'] && adapter['features'].has('texture-component-swizzle')) {
+				requiredFeatures.push('texture-component-swizzle');
+			}
+			if (adapter['features'] && adapter['features'].has('texture-formats-tier1')) {
+				requiredFeatures.push('texture-formats-tier1');
+			}
+			if (adapter['features'] && adapter['features'].has('texture-formats-tier2')) {
+				requiredFeatures.push('texture-formats-tier2');
+			}
+			if (adapter['features'] && adapter['features'].has('depth-clip-control')) {
+				requiredFeatures.push('depth-clip-control');
+			}
+			if (adapter['features'] && adapter['features'].has('texture-compression-bc')) {
+				requiredFeatures.push('texture-compression-bc');
+			}
+			if (adapter['features'] && adapter['features'].has('indirect-first-instance')) {
+				requiredFeatures.push('indirect-first-instance');
+			}
+			if (adapter['features'] && adapter['features'].has('texture-compression-etc2')) {
+				requiredFeatures.push('texture-compression-etc2');
+			}
+			if (adapter['features'] && adapter['features'].has('texture-compression-astc')) {
+				requiredFeatures.push('texture-compression-astc');
+			}
+			return adapter['requestDevice']({ 'requiredLimits': requiredLimits, 'requiredFeatures': requiredFeatures });
+		}).catch(function () {
+			return null;
+		}).then(function (device) {
+			if (device) {
+				rtenv['preinitializedWebGPUDevice'] = device;
+			} else {
+				console.warn('WebGPU adapter or device request failed; falling back to WebGL.'); // eslint-disable-line no-console
+			}
+		});
+	}
+
+	/**
 	 * Safe Engine constructor, creates a new prototype for every new instance to avoid prototype pollution.
 	 * @ignore
 	 * @constructor
@@ -95,7 +188,9 @@ const Engine = (function () {
 							const cloned = new Response(response.clone().body, { 'headers': [['content-type', 'application/wasm']] });
 							Godot(me.config.getModuleConfig(loadPath, cloned)).then(function (module) {
 								const paths = me.config.persistentPaths;
-								module['initFS'](paths).then(function (err) {
+								initWebGPUDevice(me.config, module).then(function () {
+									return module['initFS'](paths);
+								}).then(function (err) {
 									me.rtenv = module;
 									if (me.config.unloadAfterInit) {
 										Engine.unload();

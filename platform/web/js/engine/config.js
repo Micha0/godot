@@ -107,6 +107,17 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 */
 		experimentalVK: false,
 		/**
+		 * When enabled, the loader pre-initializes a WebGPU device ahead of
+		 * engine start-up (the browser API is asynchronous), for the WebGPU
+		 * RenderingDevice driver. Set by the exporter when the project's
+		 * rendering_device/driver.web is "webgpu".
+		 *
+		 * @memberof EngineConfig
+		 * @type {boolean}
+		 * @default
+		 */
+		experimentalWebGPU: false,
+		/**
 		 * The progressive web app service worker to install.
 		 * @memberof EngineConfig
 		 * @default
@@ -265,6 +276,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.persistentPaths = parse('persistentPaths', this.persistentPaths);
 		this.persistentDrops = parse('persistentDrops', this.persistentDrops);
 		this.experimentalVK = parse('experimentalVK', this.experimentalVK);
+		this.experimentalWebGPU = parse('experimentalWebGPU', this.experimentalWebGPU);
 		this.focusCanvas = parse('focusCanvas', this.focusCanvas);
 		this.serviceWorker = parse('serviceWorker', this.serviceWorker);
 		this.gdextensionLibs = parse('gdextensionLibs', this.gdextensionLibs);
