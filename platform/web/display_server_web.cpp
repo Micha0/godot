@@ -1246,6 +1246,15 @@ DisplayServerWeb::~DisplayServerWeb() {
 		emscripten_webgl_destroy_context(webgl_ctx);
 	}
 #endif
+#ifdef WEBGPU_ENABLED
+	if (rendering_device != nullptr) {
+		memdelete(rendering_device);
+	}
+	if (rendering_context != nullptr) {
+		rendering_context->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
+		memdelete(rendering_context);
+	}
+#endif
 }
 
 bool DisplayServerWeb::has_feature(DisplayServerEnums::Feature p_feature) const {
@@ -1517,6 +1526,16 @@ DisplayServerEnums::VSyncMode DisplayServerWeb::window_get_vsync_mode(DisplaySer
 }
 
 void DisplayServerWeb::process_events() {
+#ifdef WEBGPU_ENABLED
+	if (rendering_context != nullptr) {
+		// Keep the swap chain in sync with the canvas.
+		const Size2i size = window_get_size(DisplayServerEnums::MAIN_WINDOW_ID);
+		if (size != rd_window_size) {
+			rd_window_size = size;
+			rendering_context->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, size.width, size.height);
+		}
+	}
+#endif
 	process_keys();
 	Input::get_singleton()->flush_buffered_events();
 
