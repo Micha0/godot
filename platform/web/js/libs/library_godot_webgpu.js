@@ -1,0 +1,402 @@
+/**************************************************************************/
+/*  library_godot_webgpu.js                                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+/* global WebGPU, GodotWebGPUXR, GodotWebGPULoss, _wgpuTextureRelease */ // WebGPU + _wgpuTextureRelease: emdawnwebgpu port; GodotWebGPUXR, GodotWebGPULoss: emitted from the $-objects below at link time.
+
+const GodotWebGPU = {
+	/**
+	 * WebXR bridge, exposed on Module so the renderer-agnostic WebXR glue
+	 * (modules/webxr/native/library_godot_webxr.js, which must also link in
+	 * builds without the emdawnwebgpu port) can reach the WebGPU bindings
+	 * without a static dependency on them.
+	 */
+	$GodotWebGPUXR__deps: ['$WebGPU', 'wgpuTextureRelease'],
+	$GodotWebGPUXR__postset: 'Module["GodotWebGPUXR"] = GodotWebGPUXR;',
+	$GodotWebGPUXR: {
+		imported_textures: null,
+
+		createBinding: function (session) {
+			const device = Module['preinitializedWebGPUDevice'];
+			if (!device || !('XRGPUBinding' in window)) {
+				return null;
+			}
+			return new window['XRGPUBinding'](session, device);
+		},
+
+		/**
+		 * Maps a GPUTexture to a stable WGPUTexture handle so each texture
+		 * object is imported once. This table owns the import references:
+		 * clear() releases them (the engine-side wrappers are non-owning).
+		 * The WebXR glue clears it on layer recreation, per frame when the
+		 * browser follows the spec's per-frame texture lifecycle, and at
+		 * session end.
+		 */
+		importTexture: function (texture) {
+			if (!GodotWebGPUXR.imported_textures) {
+				GodotWebGPUXR.imported_textures = new Map();
+			}
+			let handle = GodotWebGPUXR.imported_textures.get(texture);
+			if (handle === undefined) {
+				handle = WebGPU.importJsTexture(texture);
+				GodotWebGPUXR.imported_textures.set(texture, handle);
+			}
+			return handle;
+		},
+
+		size: function () {
+			return GodotWebGPUXR.imported_textures ? GodotWebGPUXR.imported_textures.size : 0;
+		},
+
+		clear: function () {
+			if (GodotWebGPUXR.imported_textures) {
+				// In-flight GPU work holds its own references, so releasing
+				// the import refs here never invalidates submitted frames.
+				GodotWebGPUXR.imported_textures.forEach(function (handle) {
+					_wgpuTextureRelease(handle);
+				});
+			}
+			GodotWebGPUXR.imported_textures = null;
+		},
+	},
+
+	/**
+	 * Imports the GPUDevice acquired by the loader before start-up (see
+	 * js/engine/engine.js) into the emdawnwebgpu bindings.
+	 *
+	 * @returns {number} A WGPUDevice handle, or 0 if no device was stashed.
+	 */
+	/**
+	 * Device loss, first step: every GPU object the engine holds dies with
+	 * the device and the driver has no rebuild path, so a lost device is
+	 * reported on the console and over the canvas, and the page reloads.
+	 * `?noreload` keeps the page up to read the report. A loss shortly
+	 * after a reload that followed a loss stops the chain and offers a
+	 * Reload button instead, so a GPU that fails at every start does not
+	 * reload the page forever. A `destroyed` loss is the page's own
+	 * device.destroy(), not a failure, and is ignored.
+	 */
+	$GodotWebGPULoss: {
+		RELOAD_DELAY_MS: 2000,
+		REPEAT_WINDOW_MS: 60000,
+		STORAGE_KEY: 'godot_webgpu_lost_at',
+
+		watch: function (device) {
+			const lost = device['lost'];
+			if (!lost || typeof lost.then !== 'function') {
+				return;
+			}
+			lost.then(function (info) {
+				const reason = (info && info['reason']) ? info['reason'] : 'unknown';
+				if (reason === 'destroyed') {
+					return;
+				}
+				const message = (info && info['message']) ? String(info['message']).replace(/\.\s*$/, '') : '';
+				GodotWebGPULoss.report(reason, message);
+			});
+		},
+
+		recentLoss: function () {
+			try {
+				const at = parseInt(window.sessionStorage.getItem(GodotWebGPULoss.STORAGE_KEY), 10);
+				return Number.isFinite(at) && (Date.now() - at) < GodotWebGPULoss.REPEAT_WINDOW_MS;
+			} catch (e) {
+				return false;
+			}
+		},
+
+		rememberLoss: function () {
+			try {
+				window.sessionStorage.setItem(GodotWebGPULoss.STORAGE_KEY, String(Date.now()));
+			} catch (e) {
+				// Storage blocked: no repeat guard, the page still reloads once.
+			}
+		},
+
+		report: function (reason, message) {
+			const text = 'WebGPU: the graphics device was lost (' + reason + ')' + (message ? ': ' + message : '');
+			console.error(text); // eslint-disable-line no-console
+			window['__godotWebGPULost'] = text;
+			const hold = window.location.search.indexOf('noreload') >= 0 || GodotWebGPULoss.recentLoss();
+			GodotWebGPULoss.overlay(hold ? text + '. Reload the page to continue.' : text + '. Reloading...', hold);
+			if (hold) {
+				return;
+			}
+			GodotWebGPULoss.rememberLoss();
+			window.setTimeout(function () {
+				window.location.reload();
+			}, GodotWebGPULoss.RELOAD_DELAY_MS);
+		},
+
+		overlay: function (text, withButton) {
+			if (document.getElementById('godot-webgpu-lost')) {
+				return;
+			}
+			const box = document.createElement('div');
+			box.id = 'godot-webgpu-lost';
+			box.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:rgba(0,0,0,0.85);color:#fff;font:16px/1.4 sans-serif;text-align:center;padding:24px;';
+			const label = document.createElement('div');
+			label.textContent = text;
+			box.appendChild(label);
+			if (withButton) {
+				const button = document.createElement('button');
+				button.textContent = 'Reload';
+				button.style.cssText = 'font:16px sans-serif;padding:8px 24px;';
+				button.onclick = function () {
+					window.location.reload();
+				};
+				box.appendChild(button);
+			}
+			document.body.appendChild(box);
+		},
+	},
+
+	godot_js_webgpu_device_import__deps: ['$WebGPU', '$GodotWebGPUXR', '$GodotWebGPULoss'],
+	godot_js_webgpu_device_import__sig: 'p',
+	godot_js_webgpu_device_import: function () {
+		const device = Module['preinitializedWebGPUDevice'];
+		if (!device) {
+			return 0;
+		}
+		// These are emdawnwebgpu port internals, not standardized API, and
+		// the device key is already deprecated upstream. When an Emscripten
+		// upgrade renames one, the failure otherwise surfaces as "undefined
+		// is not a function" from inside generated glue, several layers away
+		// from the cause.
+		if (typeof WebGPU.importJsDevice !== 'function' || typeof WebGPU.importJsTexture !== 'function') {
+			throw new Error('The emdawnwebgpu bindings changed: importJsDevice/importJsTexture are missing. This build needs updating for the current Emscripten port.');
+		}
+		// While an immersive WebXR session owns the compositor, the canvas
+		// returns null from getCurrentTexture() WITHOUT throwing; the
+		// emdawnwebgpu glue would wrap that null as a successful acquire and
+		// crash at the first view creation. Turn it into the exception its
+		// error path already handles (the driver skips the frame).
+		const context_class = window['GPUCanvasContext'];
+		if (context_class && !context_class.prototype['__godot_null_guard']) {
+			const orig = context_class.prototype['getCurrentTexture'];
+			context_class.prototype['getCurrentTexture'] = function () {
+				const texture = orig.apply(this, arguments);
+				if (!texture) {
+					throw new Error('The canvas has no current texture (suspended during an XR session).');
+				}
+				return texture;
+			};
+			context_class.prototype['__godot_null_guard'] = true;
+		}
+		GodotWebGPULoss.watch(device);
+		return WebGPU.importJsDevice(device);
+	},
+
+	/**
+	 * Returns the browser's preferred canvas texture format.
+	 *
+	 * @returns {number} 1 for bgra8unorm, 2 for rgba8unorm.
+	 */
+	godot_js_webgpu_preferred_format__sig: 'i',
+	godot_js_webgpu_preferred_format: function () {
+		return navigator['gpu']['getPreferredCanvasFormat']() === 'rgba8unorm' ? 2 : 1;
+	},
+
+	/**
+	 * Whether render-bundle caching is enabled. `?nobundles` in the page URL
+	 * disables it, so the same export can be A/B benchmarked.
+	 *
+	 * @returns {number} 1 to use render bundles, 0 to encode directly.
+	 */
+	godot_js_webgpu_use_bundles__sig: 'i',
+	godot_js_webgpu_use_bundles: function () {
+		const search = window.location.search;
+		if (search.indexOf('nobundles') >= 0) {
+			return 0;
+		}
+		// WebKit's WebGPU loses the dynamic offsets of a reused render bundle
+		// on replay (WebKit bug 325413, fixed on main 2026-09-27, not yet in
+		// a shipping Safari), which is exactly the cache this driver keeps.
+		// Bundles stay off on WebKit until the fix ships; ?bundles forces
+		// them on for checking a newer build.
+		const vendor = navigator.vendor || '';
+		if (vendor.indexOf('Apple') === 0 && search.indexOf('bundles') < 0) {
+			console.log('WebGPU: render bundles are off on WebKit (bug 325413); add ?bundles to the URL to force them on.'); // eslint-disable-line no-console
+			return 0;
+		}
+		return 1;
+	},
+
+	godot_js_webgpu_has_transient_attachments__sig: 'i',
+	godot_js_webgpu_has_transient_attachments: function () {
+		// Core addition in Chromium 149 (no adapter feature): the usage
+		// constant exists on the interface exactly when the browser
+		// understands it in createTexture. ?notransient forces the plain
+		// attachment path for on-device A/B benchmarking.
+		if (window.location.search.indexOf('notransient') >= 0) {
+			return 0;
+		}
+		return (typeof GPUTextureUsage !== 'undefined' && 'TRANSIENT_ATTACHMENT' in GPUTextureUsage) ? 1 : 0;
+	},
+
+	godot_js_webgpu_use_tiers__sig: 'i',
+	godot_js_webgpu_use_tiers: function () {
+		// ?notiers ignores texture-formats-tier1/2 for on-device A/B of the
+		// tier-gated paths (compute octmap, dynamic VoxelGI, compute bokeh).
+		return window.location.search.indexOf('notiers') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_use_native_swizzle__sig: 'i',
+	godot_js_webgpu_use_native_swizzle: function () {
+		// ?noswizzle forces the CPU texel-expansion fallback for on-device
+		// A/B benchmarking of the native view-swizzle path.
+		return window.location.search.indexOf('noswizzle') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_use_bc__sig: 'i',
+	godot_js_webgpu_use_bc: function () {
+		// ?nobc reports BC texture compression unsupported for A/B of
+		// compressed-texture content against its uncompressed fallback.
+		return window.location.search.indexOf('nobc') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_use_etc__sig: 'i',
+	godot_js_webgpu_use_etc: function () {
+		// ?noetc reports the mobile compressed-texture families (ETC2/EAC
+		// and ASTC) unsupported for A/B against the CPU-decompress fallback.
+		return window.location.search.indexOf('noetc') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_report_warm_pending__sig: 'vi',
+	godot_js_webgpu_report_warm_pending: function (pending) {
+		// The pipeline-warm backlog (queued + compiles in flight). A page
+		// loading overlay can hold until this reaches zero, so the one-time
+		// first-visit shader compile reads as loading instead of stutter.
+		window['__godotWebGPUWarmPending'] = pending;
+	},
+
+	godot_js_webgpu_publish_perf__sig: 'viiiiiiiiiii',
+	godot_js_webgpu_publish_perf: function (frames, wbCalls, wbKb, fastpath, hashHit, builds, direct, paramWrites, bgNew, pipeNew, sgNew) {
+		// One window of the driver's own counters, for a page that wants to
+		// display them: the browser console that carries the ?perfcounters
+		// line is unreachable on a phone, which is where the numbers matter.
+		// Counts are per window; divide by frames for a per-frame figure.
+		window['__godotWebGPUPerf'] = {
+			'frames': frames,
+			'write_buffer_calls': wbCalls,
+			'write_buffer_kb': wbKb,
+			'bundle_fastpath': fastpath,
+			'bundle_hash_hits': hashHit,
+			'bundle_builds': builds,
+			'bundle_direct': direct,
+			'param_writes': paramWrites,
+			'bind_groups_created': bgNew,
+			'pipelines_created': pipeNew,
+			'subgroup_modules': sgNew,
+		};
+	},
+
+	godot_js_webgpu_use_warm__sig: 'i',
+	godot_js_webgpu_use_warm: function () {
+		// ?nowarm disables background pipeline warming for A/B of the
+		// first-visit warm-up curve (deferred pipelines then compile only
+		// at first bind).
+		return window.location.search.indexOf('nowarm') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_use_fastpath__sig: 'i',
+	godot_js_webgpu_use_fastpath: function () {
+		// ?nofastpath disables the identity (memcmp) bundle fast path for
+		// A/B against the hash lookup it replaces.
+		return window.location.search.indexOf('nofastpath') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_use_indirect__sig: 'i',
+	godot_js_webgpu_use_indirect: function () {
+		// ?noindirect makes cached bundles record literal draw parameters
+		// again (a parameter change then misses the cache) for A/B of the
+		// indirect-args path.
+		return window.location.search.indexOf('noindirect') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_use_diff_flush__sig: 'i',
+	godot_js_webgpu_use_diff_flush: function () {
+		// ?nodiff uploads whole dynamic-buffer slices again (no change
+		// scan) for A/B of the range-diffed flush.
+		return window.location.search.indexOf('nodiff') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_use_write_batching__sig: 'i',
+	godot_js_webgpu_use_write_batching: function () {
+		// ?nowritebatch uploads each staging region as its copy is recorded
+		// again (one writeBuffer per region) for A/B of the batched upload.
+		return window.location.search.indexOf('nowritebatch') >= 0 ? 0 : 1;
+	},
+
+	godot_js_webgpu_use_subgroups__sig: 'i',
+	godot_js_webgpu_use_subgroups: function () {
+		// Native wave ops are OPT-IN (?subgroups) for now: Chrome 152's D3D12
+		// backend crashes its GPU process (dxcompiler.dll assert, exit code
+		// 0x80000003) compiling the clustered light loop's wave ops, which
+		// takes the whole page's device down. Default = the per-invocation
+		// variants; flip the default once the DXC bug is fixed or a
+		// construct-level workaround lands. ?nosubgroups always wins.
+		const search = window.location.search;
+		if (search.indexOf('nosubgroups') >= 0) {
+			return 0;
+		}
+		return search.indexOf('subgroups') >= 0 ? 1 : 0;
+	},
+
+	godot_js_webgpu_perf_counters__sig: 'i',
+	godot_js_webgpu_perf_counters: function () {
+		// ?perfcounters prints a parseable per-window driver counter line
+		// (writeBuffer calls/bytes, bundle hits/builds, bind group and
+		// pipeline creations) - the measurement surface for every A/B.
+		return window.location.search.indexOf('perfcounters') >= 0 ? 1 : 0;
+	},
+
+	/**
+	 * Creates the hidden probe canvas (see drivers/webgpu/webgpu_probe.cpp).
+	 * A canvas is permanently locked to its first context type, so the probe
+	 * never uses the main canvas.
+	 */
+	godot_js_webgpu_probe_canvas_create__sig: 'v',
+	godot_js_webgpu_probe_canvas_create: function () {
+		if (document.getElementById('godot-webgpu-probe')) {
+			return;
+		}
+		const canvas = document.createElement('canvas');
+		canvas.id = 'godot-webgpu-probe';
+		canvas.width = 64;
+		canvas.height = 64;
+		canvas.style.position = 'fixed';
+		canvas.style.left = '0';
+		canvas.style.top = '0';
+		canvas.style.pointerEvents = 'none';
+		document.body.appendChild(canvas);
+	},
+};
+
+mergeInto(LibraryManager.library, GodotWebGPU);
