@@ -1660,6 +1660,19 @@ Error ShaderCompiler::compile(RSE::ShaderMode p_mode, const String &p_code, Iden
 	// Return value only relevant within nested calls.
 	_ALLOW_DISCARD_ _dump_node_code(shader, 1, r_gen_code, *p_actions, actions, false);
 
+	// The defines are collected as the code is written, inside string expressions whose operands
+	// C++ evaluates in no fixed order (GCC right to left, clang left to right): `UV * COLOR` gives
+	// one order in a GCC build and the other in a clang build. The shader cache key hashes this
+	// list, so an editor built with GCC would bake shaders that a clang-built template never finds.
+	// Sorted, every compiler writes the same text. Each define ends its line, or the next would be
+	// glued to it.
+	for (int i = 0; i < r_gen_code.defines.size(); i++) {
+		if (!r_gen_code.defines[i].ends_with("\n")) {
+			r_gen_code.defines.write[i] += "\n";
+		}
+	}
+	r_gen_code.defines.sort();
+
 	return OK;
 }
 
