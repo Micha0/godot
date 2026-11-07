@@ -2282,6 +2282,9 @@ RenderingDeviceDriver::TextureID RenderingDeviceDriverWebGPU::texture_create_sha
 	texture->format = p_view.format;
 	texture->srgb_sibling_declared = original->srgb_sibling_declared;
 	texture->owned = false;
+	texture->base_layer = p_layer;
+	texture->base_mip = p_mipmap;
+	texture->mip_count = p_mipmaps;
 	return TextureID(texture);
 }
 
@@ -2292,6 +2295,9 @@ void RenderingDeviceDriverWebGPU::texture_free(TextureID p_texture) {
 	wgpuTextureViewRelease(texture->view);
 	if (texture->depth_only_view != nullptr) {
 		wgpuTextureViewRelease(texture->depth_only_view);
+	}
+	if (texture->first_layer_2d_view != nullptr) {
+		wgpuTextureViewRelease(texture->first_layer_2d_view);
 	}
 	if (texture->owned) {
 		wgpuTextureRelease(texture->texture);
@@ -4124,6 +4130,29 @@ WGPUTextureView RenderingDeviceDriverWebGPU::_texture_view_for_slot(const Shader
 	const ShaderInfo::TextureSlotType *slot = p_shader->texture_slot_types.getptr(((uint64_t)p_set << 32) | p_binding);
 	if (slot != nullptr && !_wgpu_sample_class_matches(slot->sample_type, p_texture->wgpu_format)) {
 		return _get_placeholder_class_view(slot->sample_type, slot->dimension);
+	}
+	// An array view in a 2D slot: Vulkan samples the view's first layer, WebGPU
+	// refuses the bind group, and every command buffer that sets it is then
+	// invalid (the screen stops updating). Godot's sky binds its array radiance
+	// to the sky shader's texture2D this way. Bind a 2D view of that layer.
+	if (slot != nullptr && slot->dimension == WGPUTextureViewDimension_2D && p_texture->view_dimension == WGPUTextureViewDimension_2DArray) {
+		TextureInfo *texture = const_cast<TextureInfo *>(p_texture);
+		if (texture->first_layer_2d_view == nullptr) {
+			WGPUTextureViewDescriptor view_desc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+			view_desc.format = texture->wgpu_format;
+			view_desc.dimension = WGPUTextureViewDimension_2D;
+			view_desc.baseArrayLayer = texture->base_layer;
+			view_desc.arrayLayerCount = 1;
+			view_desc.baseMipLevel = texture->base_mip;
+			if (texture->mip_count > 0) {
+				view_desc.mipLevelCount = texture->mip_count;
+			}
+			_apply_srgb_view_usage(view_desc, texture);
+			texture->first_layer_2d_view = wgpuTextureCreateView(texture->texture, &view_desc);
+		}
+		if (texture->first_layer_2d_view != nullptr) {
+			return texture->first_layer_2d_view;
+		}
 	}
 	return p_texture->view;
 }

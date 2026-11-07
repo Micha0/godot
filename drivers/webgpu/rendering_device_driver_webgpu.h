@@ -110,6 +110,13 @@ private:
 		// depth/stencil textures (the default view selects both aspects,
 		// which WebGPU rejects in sampled bindings).
 		WGPUTextureView depth_only_view = nullptr;
+		// The subresources `view` starts at (a slice's layer and mips; 0 = the
+		// whole texture), and a lazily-created 2D view of its first layer for
+		// a 2D slot handed this array view (see _texture_view_for_slot).
+		uint32_t base_layer = 0;
+		uint32_t base_mip = 0;
+		uint32_t mip_count = 0;
+		WGPUTextureView first_layer_2d_view = nullptr;
 		// Whether the sRGB sibling was declared in viewFormats at creation
 		// (storage textures skip it; sibling views then degrade to the
 		// texture's own format).
