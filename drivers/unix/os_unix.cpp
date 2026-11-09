@@ -89,15 +89,46 @@
 #define RTLD_DEEPBIND 0
 #endif
 
-// A sanitizer runtime refuses a dlopen with RTLD_DEEPBIND (its interposed
-// allocator would be bypassed). Upstream drops the flag for ASAN only; TSAN's
-// runtime makes the same refusal, and an instrumented GDExtension has to load
-// into an instrumented engine for either to say anything true. (gdlang carry-patch)
-#if !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
-#define GODOT_DLOPEN_MODE RTLD_NOW | RTLD_DEEPBIND
+// gdlang carry-patch: a GDExtension shares the process's allocator.
+//
+// RTLD_DEEPBIND puts a library's own dependencies -- libc.so.6 among them --
+// ahead of the global scope. When the process's malloc is not libc's (jemalloc
+// linked into the engine or preloaded, a sanitizer runtime), that binds an
+// extension's malloc and free to glibc's while libc itself allocates with the
+// process's: strdup() in an extension, then free() there, and glibc aborts with
+// "free(): invalid pointer". So when malloc is interposed an extension is
+// loaded without RTLD_DEEPBIND and binds to the process's allocator like any
+// other library. Otherwise it keeps RTLD_NOW | RTLD_DEEPBIND, as upstream.
+//
+// Dropping the flag exposes nothing of the engine: it is linked without
+// -rdynamic, and exports only the malloc family (jemalloc) and glibc's
+// copy-relocated data (stdout, tzname, ...). Extensions are opened before any
+// display or rendering driver loads, so nothing else is in the global scope yet.
+//
+// An ASAN or TSAN build never uses the flag. Its runtime refuses a dlopen with
+// RTLD_DEEPBIND outright, and an instrumented GDExtension has to load into an
+// instrumented engine for either to say anything true. Upstream drops the flag
+// for ASAN only.
+static int _gdextension_dlopen_mode() {
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+	return RTLD_NOW;
+#elif defined(__GLIBC__)
+	// Computed once; a function-local static is initialized thread-safely.
+	static const int mode = []() {
+		void *libc = dlopen("libc.so.6", RTLD_NOW | RTLD_NOLOAD);
+		void *libc_malloc = libc ? dlsym(libc, "malloc") : nullptr;
+		void *process_malloc = dlsym(RTLD_DEFAULT, "malloc");
+		if (libc) {
+			dlclose(libc);
+		}
+		const bool interposed = libc_malloc != nullptr && process_malloc != nullptr && libc_malloc != process_malloc;
+		return interposed ? RTLD_NOW : RTLD_NOW | RTLD_DEEPBIND;
+	}();
+	return mode;
 #else
-#define GODOT_DLOPEN_MODE RTLD_NOW
+	return RTLD_NOW | RTLD_DEEPBIND;
 #endif
+}
 
 #if defined(MACOS_ENABLED) || (defined(__ANDROID_API__) && __ANDROID_API__ >= 28)
 // Random location for getentropy. Fitting.
@@ -1066,7 +1097,7 @@ Error OS_Unix::open_dynamic_library(const String &p_path, void *&p_library_handl
 
 	ERR_FAIL_COND_V_MSG(!FileAccess::exists(path), ERR_FILE_NOT_FOUND, vformat("Can't open dynamic library, file not found: '%s'.", p_path));
 
-	p_library_handle = dlopen(path.utf8().get_data(), GODOT_DLOPEN_MODE);
+	p_library_handle = dlopen(path.utf8().get_data(), _gdextension_dlopen_mode());
 	ERR_FAIL_NULL_V_MSG(p_library_handle, ERR_CANT_OPEN, vformat("Can't open dynamic library: %s. Error: %s.", p_path, dlerror()));
 
 	if (p_data != nullptr && p_data->r_resolved_path != nullptr) {
