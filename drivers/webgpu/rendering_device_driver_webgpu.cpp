@@ -2581,6 +2581,20 @@ static WGPUTexelCopyTextureInfo _texel_copy_texture_info(WGPUTexture p_texture, 
 	return info;
 }
 
+// A block-compressed texture is copied in whole blocks, its smallest mips
+// (2x2, 1x1) included: WebGPU takes a mip's PHYSICAL size there. For the bare
+// one it refuses the command buffer, and every other upload recorded in it is
+// lost (meshes went missing with a texture's mips, 2026-12-01).
+static WGPUExtent3D _copy_extent(RenderingDeviceCommons::DataFormat p_format, const Vector3i &p_size) {
+	uint32_t block_w = 1, block_h = 1;
+	WGPUExtent3D size = { (uint32_t)p_size.x, (uint32_t)p_size.y, (uint32_t)p_size.z };
+	if (_data_format_block_info(p_format, block_w, block_h) != 0) {
+		size.width = ((size.width + block_w - 1u) / block_w) * block_w;
+		size.height = ((size.height + block_h - 1u) / block_h) * block_h;
+	}
+	return size;
+}
+
 void RenderingDeviceDriverWebGPU::command_copy_texture(CommandBufferID p_cmd_buffer, TextureID p_src_texture, TextureLayout p_src_texture_layout, TextureID p_dst_texture, TextureLayout p_dst_texture_layout, VectorView<TextureCopyRegion> p_regions) {
 	CommandBufferInfo *cb_info = (CommandBufferInfo *)p_cmd_buffer.id;
 	_end_compute_pass(cb_info);
@@ -2589,7 +2603,7 @@ void RenderingDeviceDriverWebGPU::command_copy_texture(CommandBufferID p_cmd_buf
 		const TextureCopyRegion &region = p_regions[i];
 		WGPUTexelCopyTextureInfo src = _texel_copy_texture_info(((TextureInfo *)p_src_texture.id)->texture, region.src_subresources.mipmap, region.src_offset, region.src_subresources.base_layer);
 		WGPUTexelCopyTextureInfo dst = _texel_copy_texture_info(((TextureInfo *)p_dst_texture.id)->texture, region.dst_subresources.mipmap, region.dst_offset, region.dst_subresources.base_layer);
-		WGPUExtent3D size = { (uint32_t)region.size.x, (uint32_t)region.size.y, (uint32_t)region.size.z };
+		const WGPUExtent3D size = _copy_extent(((TextureInfo *)p_src_texture.id)->format, region.size);
 		wgpuCommandEncoderCopyTextureToTexture(cb_info->encoder, &src, &dst, &size);
 	}
 }
@@ -2738,7 +2752,7 @@ void RenderingDeviceDriverWebGPU::command_copy_buffer_to_texture(CommandBufferID
 		src.layout.bytesPerRow = bytes_per_row;
 		src.layout.rowsPerImage = buffer_rows;
 		WGPUTexelCopyTextureInfo dst = _texel_copy_texture_info(((TextureInfo *)p_dst_texture.id)->texture, region.texture_subresource.mipmap, region.texture_offset, region.texture_subresource.layer);
-		WGPUExtent3D size = { (uint32_t)region.texture_region_size.x, (uint32_t)region.texture_region_size.y, (uint32_t)region.texture_region_size.z };
+		const WGPUExtent3D size = _copy_extent(texture->format, region.texture_region_size);
 		if (bytes_per_row % 256 != 0 && (buffer_rows > 1 || region.texture_region_size.z > 1)) {
 			// WebGPU requires bytesPerRow to be a multiple of 256 for
 			// multi-row copies, and depth subresources must be copied whole:
@@ -2782,7 +2796,7 @@ void RenderingDeviceDriverWebGPU::command_copy_texture_to_buffer(CommandBufferID
 		dst.layout.offset = region.buffer_offset;
 		dst.layout.bytesPerRow = region.row_pitch != 0 ? (uint32_t)region.row_pitch : (block_bytes != 0 ? (((uint32_t)region.texture_region_size.x + block_w - 1u) / block_w) * block_bytes : (uint32_t)region.texture_region_size.x * _data_format_texel_size(texture->format));
 		dst.layout.rowsPerImage = block_bytes != 0 ? (((uint32_t)region.texture_region_size.y + block_h - 1u) / block_h) : (uint32_t)region.texture_region_size.y;
-		WGPUExtent3D size = { (uint32_t)region.texture_region_size.x, (uint32_t)region.texture_region_size.y, (uint32_t)region.texture_region_size.z };
+		const WGPUExtent3D size = _copy_extent(texture->format, region.texture_region_size);
 		wgpuCommandEncoderCopyTextureToBuffer(cb_info->encoder, &src, &dst, &size);
 	}
 }
