@@ -1233,6 +1233,26 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			}
 		} else {
 			light_data.shadow_opacity = 0.0;
+			// A projector maps the light's directions onto its texture through shadow_matrix, which only the shadow
+			// branch above filled: an omni or spot light with a projector and no shadow (or out of shadow range) read a
+			// stale matrix and drew its texture nowhere or anywhere. Fill the matrix alone, as that branch would.
+			if (light->projector.is_valid()) {
+				if (type == RSE::LIGHT_OMNI) {
+					Transform3D proj = (inverse_transform * light_transform).inverse();
+					RendererRD::MaterialStorage::store_transform(proj, light_data.shadow_matrix);
+				} else if (type == RSE::LIGHT_SPOT) {
+					Transform3D modelview = (inverse_transform * light_transform).inverse();
+					Projection bias;
+					bias.set_light_bias();
+					Projection correction;
+					correction.set_depth_correction(false, true, false);
+					// The camera RendererSceneCull's spot shadow pass would have used.
+					Projection cm;
+					cm.set_perspective(spot_angle * 2.0, 1.0, MIN(0.025f, radius), radius);
+					Projection shadow_mtx = bias * (correction * cm) * modelview;
+					RendererRD::MaterialStorage::store_camera(shadow_mtx, light_data.shadow_matrix);
+				}
+			}
 		}
 
 		light_instance->cull_mask = light->cull_mask;
