@@ -356,9 +356,8 @@ struct InstanceData {
 	uvec2 reflection_probes;
 	uvec2 omni_lights;
 	uvec2 spot_lights;
-	uvec2 area_lights;
 	uvec2 decals;
-	uvec2 padding;
+	uvec4 area_lights; // Up to 16 one-byte indices (MAX_AREA_LIGHT_CULL); 0xFF ends the list.
 #ifdef USE_DOUBLE_PRECISION
 	vec4 model_precision;
 	vec4 prev_model_precision;

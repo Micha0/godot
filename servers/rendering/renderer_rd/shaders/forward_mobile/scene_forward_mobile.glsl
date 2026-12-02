@@ -2235,10 +2235,11 @@ void main() {
 				diffuse_light, direct_specular_light);
 	}
 
-	uint area_light_count = sc_area_lights(8);
-	uvec2 area_indices = instances.data[draw_call.instance_index].area_lights;
+	uint area_light_count = sc_area_lights(16);
+	uvec4 area_indices = instances.data[draw_call.instance_index].area_lights;
 	for (uint i = 0; i < area_light_count; i++) {
-		uint light_index = (i > 3) ? ((area_indices.y >> ((i - 4) * 8)) & 0xFF) : ((area_indices.x >> (i * 8)) & 0xFF);
+		uint area_word = (i < 8) ? ((i < 4) ? area_indices.x : area_indices.y) : ((i < 12) ? area_indices.z : area_indices.w);
+		uint light_index = (area_word >> ((i & 3) * 8)) & 0xFF;
 		if (i > 0 && light_index == 0xFF) {
 			break;
 		}

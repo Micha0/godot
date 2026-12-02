@@ -1003,6 +1003,15 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	half light_length = max(half(0.0), dist);
 	half light_attenuation_raw = get_omni_attenuation(float(light_length), area_lights.data[idx].inv_radius, area_lights.data[idx].attenuation);
 	half light_attenuation_ltc = light_attenuation_raw * half(light_length * light_length); // solid angle already decreases by inverse square, so attenuation power is 2.0 by default -> subtract 2.0
+#if !(defined(LIGHT_CODE_USED) && defined(AREA_LIGHT_CODE_USED))
+	// Beyond the light's range every term below is scaled by this zero: skip its shadow lookup and both LTC integrals.
+	// A mesh carries every area light whose range touches its box, so on a wide floor most pixels are out of reach of
+	// most of its lights, and each one still cost half an in-reach light here. A user light() that reads the area
+	// built-ins is still called (it may add light that ATTENUATION does not scale).
+	if (light_attenuation_raw <= half(0.0)) {
+		return;
+	}
+#endif
 	half shadow = half(1.0);
 
 #ifndef SHADOWS_DISABLED

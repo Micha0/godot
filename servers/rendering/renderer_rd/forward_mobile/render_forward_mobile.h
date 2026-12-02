@@ -60,6 +60,10 @@ private:
 	enum {
 		MAX_LIGHTMAPS = 8,
 		MAX_RDL_CULL = 8, // maximum number of reflection probes, decals or lights we can cull per geometry instance
+		// Area lights per geometry instance. A wide floor or ceiling under a row of fittings is in reach of more than 8,
+		// and the one dropped (the farthest from the mesh's centre) left its corner unlit. 16 one-byte indices fill the
+		// four words of InstanceData::area_lights, which take the struct's former padding: its size is unchanged.
+		MAX_AREA_LIGHT_CULL = 16,
 		INSTANCE_DATA_BUFFER_MIN_SIZE = 4096
 	};
 
@@ -228,9 +232,8 @@ private:
 			uint32_t reflection_probes[2]; // Packed reflection probes.
 			uint32_t omni_lights[2]; // Packed omni lights.
 			uint32_t spot_lights[2]; // Packed spot lights.
-			uint32_t area_lights[2]; // Packed area lights.
-			uint32_t decals[2]; // Packed spot lights.
-			uint32_t padding[2];
+			uint32_t decals[2]; // Packed decals.
+			uint32_t area_lights[4]; // Packed area lights (MAX_AREA_LIGHT_CULL), 16-byte aligned for the shader's uvec4.
 #ifdef REAL_T_IS_DOUBLE
 			float model_precision[4];
 			float prev_model_precision[4];
@@ -558,7 +561,7 @@ protected:
 		uint32_t spot_light_count = 0;
 		RendererRD::ForwardID spot_lights[MAX_RDL_CULL];
 		uint32_t area_light_count = 0;
-		RendererRD::ForwardID area_lights[MAX_RDL_CULL];
+		RendererRD::ForwardID area_lights[MAX_AREA_LIGHT_CULL];
 		uint32_t decals_count = 0;
 		RendererRD::ForwardID decals[MAX_RDL_CULL];
 
@@ -587,6 +590,7 @@ protected:
 
 	virtual uint32_t get_max_lights_total() override;
 	virtual uint32_t get_max_lights_per_mesh() override;
+	virtual uint32_t get_max_area_lights_per_mesh() override;
 
 	/* Rendering */
 

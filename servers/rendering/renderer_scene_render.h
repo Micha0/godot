@@ -59,6 +59,8 @@ public:
 	/* Lights matched up to Geometry Instances */
 	virtual uint32_t get_max_lights_total() = 0;
 	virtual uint32_t get_max_lights_per_mesh() = 0;
+	// A renderer may keep more area lights per mesh than omni or spot lights; by default the same number.
+	virtual uint32_t get_max_area_lights_per_mesh() { return get_max_lights_per_mesh(); }
 
 	/* PIPELINES */
 

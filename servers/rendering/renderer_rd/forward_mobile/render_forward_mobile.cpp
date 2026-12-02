@@ -114,12 +114,13 @@ void RenderForwardMobile::fill_push_constant_instance_indices(SceneState::Instan
 		}
 	}
 
-	p_instance_data->area_lights[0] = 0xFFFFFFFF;
-	p_instance_data->area_lights[1] = 0xFFFFFFFF;
+	for (uint32_t w = 0; w < 4; w++) {
+		p_instance_data->area_lights[w] = 0xFFFFFFFF;
+	}
 
 	idx = 0;
 	for (uint32_t i = 0; i < p_instance->area_light_count; i++) {
-		uint32_t ofs = idx < 4 ? 0 : 1;
+		uint32_t ofs = idx >> 2;
 		uint32_t shift = (idx & 0x3) << 3;
 		uint32_t mask = ~(0xFF << shift);
 		if (forward_id_storage_mobile->forward_id_allocators[RendererRD::FORWARD_ID_TYPE_AREA_LIGHT].last_pass[p_instance->area_lights[i]] == current_frame) {
@@ -2788,6 +2789,10 @@ uint32_t RenderForwardMobile::get_max_lights_per_mesh() {
 	return (uint32_t)MAX_RDL_CULL;
 }
 
+uint32_t RenderForwardMobile::get_max_area_lights_per_mesh() {
+	return (uint32_t)MAX_AREA_LIGHT_CULL;
+}
+
 void RenderForwardMobile::GeometryInstanceForwardMobile::clear_light_instances() {
 	omni_light_count = 0;
 	spot_light_count = 0;
@@ -2796,7 +2801,7 @@ void RenderForwardMobile::GeometryInstanceForwardMobile::clear_light_instances()
 
 void RenderForwardMobile::GeometryInstanceForwardMobile::pair_light_instance(
 		const RID p_light_instance, RSE::LightType light_type, uint32_t placement_idx) {
-	if (placement_idx < (uint32_t)MAX_RDL_CULL) {
+	if (placement_idx < (light_type == RSE::LIGHT_AREA ? (uint32_t)MAX_AREA_LIGHT_CULL : (uint32_t)MAX_RDL_CULL)) {
 		RendererRD::ForwardID light_id = RendererRD::LightStorage::get_singleton()->light_instance_get_forward_id(p_light_instance);
 		switch (light_type) {
 			case RSE::LIGHT_OMNI: {

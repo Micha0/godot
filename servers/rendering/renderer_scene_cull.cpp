@@ -2998,6 +2998,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	spot_score_idx.clear();
 	area_score_idx.clear();
 	uint32_t max_lights_per_mesh = scene_render->get_max_lights_per_mesh();
+	uint32_t max_area_lights_per_mesh = scene_render->get_max_area_lights_per_mesh();
 	uint32_t max_lights_total = scene_render->get_max_lights_total();
 
 	Transform3D inv_cam_transform = cull_data.cam_transform.inverse();
@@ -3211,7 +3212,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 											}
 										} break;
 										case RSE::LIGHT_AREA: {
-											if (area_count < max_lights_per_mesh) {
+											if (area_count < max_area_lights_per_mesh) {
 												// We have room to just add it, and track the score and where it goes.
 												area_score_idx.push_back(Pair(light_inst_score, area_count));
 												geom->geometry_instance->pair_light_instance(light->instance, light_type, area_count++);
@@ -3224,7 +3225,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 												if (light_inst_score < area_score_idx[0].first) {
 #if VERIFY_RELEVANT_LIGHT_HEAP
 													// The [0] element should have the max score.
-													for (uint32_t vi = 1; vi < max_lights_per_mesh; ++vi) {
+													for (uint32_t vi = 1; vi < max_area_lights_per_mesh; ++vi) {
 														if (area_score_idx[vi].first > area_score_idx[0].first) {
 															ERR_PRINT_ONCE("Relevant Area Light Heap Error");
 														}
