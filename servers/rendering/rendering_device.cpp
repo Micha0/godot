@@ -3302,14 +3302,15 @@ RDD::RenderPassID RenderingDevice::_render_pass_create(RenderingDeviceDriver *p_
 		}
 		for (int j = 0; j < pass->resolve_attachments.size(); j++) {
 			int32_t attachment = pass->resolve_attachments[j];
-			attachments[attachment].load_op = RDD::ATTACHMENT_LOAD_OP_DONT_CARE;
 
 			RDD::AttachmentReference reference;
 			if (attachment == ATTACHMENT_UNUSED) {
+				// A colour attachment the pass doesn't resolve (the TAG attachment, an integer, beside a resolved colour).
 				reference.attachment = RDD::AttachmentReference::UNUSED;
 				reference.layout = RDD::TEXTURE_LAYOUT_UNDEFINED;
 			} else {
 				ERR_FAIL_INDEX_V_MSG(attachment, p_attachments.size(), RDD::RenderPassID(), "Invalid framebuffer format attachment(" + itos(attachment) + "), in pass (" + itos(i) + "), resolve attachment (" + itos(j) + ").");
+				attachments[attachment].load_op = RDD::ATTACHMENT_LOAD_OP_DONT_CARE;
 				ERR_FAIL_COND_V_MSG(pass->color_attachments[j] == ATTACHMENT_UNUSED, RDD::RenderPassID(), "Invalid framebuffer format attachment(" + itos(attachment) + "), in pass (" + itos(i) + "), resolve attachment (" + itos(j) + "), the respective color attachment is marked as unused.");
 				ERR_FAIL_COND_V_MSG(!(p_attachments[attachment].usage_flags & TEXTURE_USAGE_COLOR_ATTACHMENT_BIT), RDD::RenderPassID(), "Invalid framebuffer format attachment(" + itos(attachment) + "), in pass (" + itos(i) + "), resolve attachment, it isn't marked as a color texture.");
 				ERR_FAIL_COND_V_MSG(attachment_last_pass[attachment] == i, RDD::RenderPassID(), "Invalid framebuffer format attachment(" + itos(attachment) + "), in pass (" + itos(i) + "), it already was used for something else before in this pass.");
@@ -4844,6 +4845,13 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	}
 
 	// Validate shader vs. framebuffer.
+	// A shader and a pass may disagree about colour attachments in two ways that Vulkan and WebGPU both define, and the
+	// TAG attachment (rendering/tag_buffer/enabled) needs both: a pass attachment no shader output feeds keeps its
+	// contents when its write mask is zero, which is forced here (a sky or a canvas copy drawn in a pass that carries
+	// the TAG attachment); and a shader output with no attachment is dropped (a scene shader's TAG drawn into a
+	// reflection probe). Anything else about the attachments is still validated below.
+	PipelineColorBlendState blend_state_masked;
+	const PipelineColorBlendState *blend_state = &p_blend_state;
 	{
 		ERR_FAIL_COND_V_MSG(p_for_render_pass >= uint32_t(fb_format.E->key().passes.size()), RID(), "Render pass requested for pipeline creation (" + itos(p_for_render_pass) + ") is out of bounds");
 		const FramebufferPass &pass = fb_format.E->key().passes[p_for_render_pass];
@@ -4853,8 +4861,24 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 				output_mask |= 1 << i;
 			}
 		}
-		ERR_FAIL_COND_V_MSG(shader->fragment_output_mask != output_mask, RID(),
-				"Mismatch fragment shader output mask (" + itos(shader->fragment_output_mask) + ") and framebuffer color output mask (" + itos(output_mask) + ") when binding both in render pipeline.");
+		const uint32_t unwritten_mask = output_mask & ~shader->fragment_output_mask;
+		if (unwritten_mask != 0) {
+			blend_state_masked = p_blend_state;
+			while (blend_state_masked.attachments.size() < pass.color_attachments.size()) {
+				blend_state_masked.attachments.push_back(PipelineColorBlendState::Attachment());
+			}
+			for (int i = 0; i < pass.color_attachments.size(); i++) {
+				if (unwritten_mask & (1u << i)) {
+					PipelineColorBlendState::Attachment &attachment = blend_state_masked.attachments.write[i];
+					attachment.enable_blend = false;
+					attachment.write_r = false;
+					attachment.write_g = false;
+					attachment.write_b = false;
+					attachment.write_a = false;
+				}
+			}
+			blend_state = &blend_state_masked;
+		}
 	}
 
 	RDD::VertexFormatID driver_vertex_format;
@@ -4912,19 +4936,19 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	ERR_FAIL_INDEX_V(p_depth_stencil_state.back_op.depth_fail, STENCIL_OP_MAX, RID());
 	ERR_FAIL_INDEX_V(p_depth_stencil_state.back_op.compare, COMPARE_OP_MAX, RID());
 
-	ERR_FAIL_INDEX_V(p_blend_state.logic_op, LOGIC_OP_MAX, RID());
+	ERR_FAIL_INDEX_V(blend_state->logic_op, LOGIC_OP_MAX, RID());
 
 	const FramebufferPass &pass = fb_format.E->key().passes[p_for_render_pass];
-	ERR_FAIL_COND_V(p_blend_state.attachments.size() < pass.color_attachments.size(), RID());
+	ERR_FAIL_COND_V(blend_state->attachments.size() < pass.color_attachments.size(), RID());
 	for (int i = 0; i < pass.color_attachments.size(); i++) {
 		if (pass.color_attachments[i] != ATTACHMENT_UNUSED) {
-			ERR_FAIL_INDEX_V(p_blend_state.attachments[i].src_color_blend_factor, BLEND_FACTOR_MAX, RID());
-			ERR_FAIL_INDEX_V(p_blend_state.attachments[i].dst_color_blend_factor, BLEND_FACTOR_MAX, RID());
-			ERR_FAIL_INDEX_V(p_blend_state.attachments[i].color_blend_op, BLEND_OP_MAX, RID());
+			ERR_FAIL_INDEX_V(blend_state->attachments[i].src_color_blend_factor, BLEND_FACTOR_MAX, RID());
+			ERR_FAIL_INDEX_V(blend_state->attachments[i].dst_color_blend_factor, BLEND_FACTOR_MAX, RID());
+			ERR_FAIL_INDEX_V(blend_state->attachments[i].color_blend_op, BLEND_OP_MAX, RID());
 
-			ERR_FAIL_INDEX_V(p_blend_state.attachments[i].src_alpha_blend_factor, BLEND_FACTOR_MAX, RID());
-			ERR_FAIL_INDEX_V(p_blend_state.attachments[i].dst_alpha_blend_factor, BLEND_FACTOR_MAX, RID());
-			ERR_FAIL_INDEX_V(p_blend_state.attachments[i].alpha_blend_op, BLEND_OP_MAX, RID());
+			ERR_FAIL_INDEX_V(blend_state->attachments[i].src_alpha_blend_factor, BLEND_FACTOR_MAX, RID());
+			ERR_FAIL_INDEX_V(blend_state->attachments[i].dst_alpha_blend_factor, BLEND_FACTOR_MAX, RID());
+			ERR_FAIL_INDEX_V(blend_state->attachments[i].alpha_blend_op, BLEND_OP_MAX, RID());
 		}
 	}
 
@@ -4947,7 +4971,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 			p_rasterization_state,
 			p_multisample_state,
 			p_depth_stencil_state,
-			p_blend_state,
+			*blend_state,
 			pass.color_attachments,
 			p_dynamic_state_flags,
 			fb_format.render_pass,

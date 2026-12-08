@@ -3223,6 +3223,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_set_surface_override_material", "instance", "surface", "material"), &RenderingServer::instance_set_surface_override_material);
 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &RenderingServer::instance_set_visible);
 	ClassDB::bind_method(D_METHOD("instance_geometry_set_transparency", "instance", "transparency"), &RenderingServer::instance_geometry_set_transparency);
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_render_tag", "instance", "render_tag"), &RenderingServer::instance_geometry_set_render_tag);
 
 	ClassDB::bind_method(D_METHOD("instance_teleport", "instance"), &RenderingServer::instance_teleport);
 
@@ -3715,6 +3716,11 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/shading/overrides/force_lambert_over_burley.mobile", true);
 
 	GLOBAL_DEF_RST("rendering/driver/depth_prepass/enable", true);
+
+	// A 32-bit tag per pixel (R32_UINT), written by the opaque colour pass from GeometryInstance3D.render_tag or a
+	// material's TAG, for CompositorEffects (RenderSceneBuffersRD.get_texture("render_buffers", "tag")).
+	// Off: no texture, no attachment, the same pipelines.
+	GLOBAL_DEF_RST_BASIC("rendering/tag_buffer/enabled", false);
 	GLOBAL_DEF_RST("rendering/driver/depth_prepass/disable_for_vendors", "PowerVR,Mali,Adreno,Apple");
 
 	GLOBAL_DEF_RST("rendering/textures/default_filters/use_nearest_mipmap_filter", false);

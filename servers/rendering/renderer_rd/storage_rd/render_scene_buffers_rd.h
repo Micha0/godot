@@ -56,6 +56,9 @@
 #define RB_TEX_DEPTH_MSAA_SUBSAMPLED SNAME("depth_msaa_subsampled")
 #define RB_TEX_VELOCITY SNAME("velocity")
 #define RB_TEX_VELOCITY_MSAA SNAME("velocity_msaa")
+#define RB_TEX_TAG SNAME("tag")
+#define RB_TEX_TAG_MSAA SNAME("tag_msaa")
+#define RB_TEX_TAG_DRAW SNAME("tag_draw")
 
 #define RB_TEX_BLUR_0 SNAME("blur_0")
 #define RB_TEX_BLUR_1 SNAME("blur_1")
@@ -325,6 +328,18 @@ public:
 
 	RID get_velocity_depth_buffer();
 
+	// The TAG attachment (rendering/tag_buffer/enabled): one uint32 per pixel, written by the opaque colour pass.
+	// "tag" (R32_UINT, single-sampled) is what a CompositorEffect reads. The pass draws the tag as its low and high
+	// 16 bits into an RG16_UINT "tag_draw", or "tag_msaa" with MSAA (WebGPU can't multisample R32Uint, and its shaders
+	// are baked at export, so every platform draws the same), and RendererSceneRenderRD::_render_buffers_resolve_tag
+	// fills "tag" from it (sample 0 of each pixel, the halves joined).
+	void ensure_tag();
+	bool has_tag_buffer() { return has_texture(RB_SCOPE_BUFFERS, RB_TEX_TAG); }
+	RID get_tag_buffer(uint32_t p_layer);
+	// The texture the colour pass draws the tag into.
+	RID get_tag_attachment(bool p_msaa);
+	RID get_tag_attachment(bool p_msaa, uint32_t p_layer);
+
 	// Samplers adjusted with the mipmap bias that is best fit for the configuration of these render buffers.
 
 	_FORCE_INLINE_ RendererRD::MaterialStorage::Samplers get_samplers() const {
@@ -352,6 +367,10 @@ public:
 	static uint32_t get_depth_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 	static RD::DataFormat get_velocity_format();
 	static uint32_t get_velocity_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+	static RD::DataFormat get_tag_format() { return RD::DATA_FORMAT_R32_UINT; }
+	static RD::DataFormat get_tag_attachment_format() { return RD::DATA_FORMAT_R16G16_UINT; }
+	// Usage of the texture the pass draws the tag into.
+	static uint32_t get_tag_usage_bits(bool p_msaa);
 	static RD::DataFormat get_vrs_format();
 	static uint32_t get_vrs_usage_bits();
 

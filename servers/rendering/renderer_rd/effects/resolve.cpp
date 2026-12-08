@@ -63,6 +63,48 @@ Resolve::~Resolve() {
 	} else {
 		resolve.shader.version_free(resolve.shader_version);
 	}
+	if (tag_resolve.shader_version.is_valid()) {
+		tag_resolve.shader.version_free(tag_resolve.shader_version);
+	}
+}
+
+void Resolve::tag_resolve_initialize() {
+	if (tag_resolve.shader_version.is_valid()) {
+		return;
+	}
+	Vector<String> modes;
+	modes.push_back(""); // TAG_RESOLVE_SINGLE
+	modes.push_back("\n#define MODE_MULTISAMPLE\n"); // TAG_RESOLVE_MSAA
+	tag_resolve.shader.initialize(modes);
+	tag_resolve.shader_version = tag_resolve.shader.version_create();
+	for (int i = 0; i < TAG_RESOLVE_MAX; i++) {
+		tag_resolve.pipelines[i] = RD::get_singleton()->compute_pipeline_create(tag_resolve.shader.version_get_shader(tag_resolve.shader_version, i));
+	}
+}
+
+void Resolve::resolve_tag(RID p_source_tag, RID p_dest_tag, Vector2i p_screen_size, bool p_msaa) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+
+	tag_resolve_initialize();
+
+	const TagResolveMode mode = p_msaa ? TAG_RESOLVE_MSAA : TAG_RESOLVE_SINGLE;
+	RID shader = tag_resolve.shader.version_get_shader(tag_resolve.shader_version, mode);
+	ERR_FAIL_COND(shader.is_null());
+
+	ResolvePushConstant push_constant = {};
+	push_constant.screen_size[0] = p_screen_size.x;
+	push_constant.screen_size[1] = p_screen_size.y;
+
+	RD::Uniform u_source(RD::UNIFORM_TYPE_TEXTURE, 0, p_source_tag);
+	RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, p_dest_tag);
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, tag_resolve.pipelines[mode]);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source, u_dest), 0);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(ResolvePushConstant));
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_screen_size.x, p_screen_size.y, 1);
+	RD::get_singleton()->compute_list_end();
 }
 
 void Resolve::resolve_gi(RID p_source_depth, RID p_source_normal_roughness, RID p_source_voxel_gi, RID p_dest_depth, RID p_dest_normal_roughness, RID p_dest_voxel_gi, Vector2i p_screen_size, int p_samples) {

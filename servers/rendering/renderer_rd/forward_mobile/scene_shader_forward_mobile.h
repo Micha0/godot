@@ -239,6 +239,14 @@ public:
 		DepthTest depth_test;
 
 		int blend_mode = BLEND_MODE_MIX;
+		// render_mode tag_keep / tag_write: whether the TAG attachment takes this material's tag. Unset, an opaque
+		// material writes it and a transparent one keeps the tag behind it.
+		enum TagMode {
+			TAG_MODE_DEFAULT,
+			TAG_MODE_KEEP,
+			TAG_MODE_WRITE,
+		};
+		int tag_mode = TAG_MODE_DEFAULT;
 		int depth_test_disabledi = 0;
 		int depth_test_invertedi = 0;
 		int alpha_antialiasing_mode = ALPHA_ANTIALIASING_OFF;
@@ -349,6 +357,8 @@ public:
 	ShaderCompiler compiler;
 	bool use_fp16 = false;
 	bool emulate_point_size = false;
+	// rendering/tag_buffer/enabled: the colour pass carries the TAG attachment (USE_TAG_BUFFER in every variant).
+	bool tag_buffer_enabled = false;
 
 	RID default_shader;
 	RID default_material;

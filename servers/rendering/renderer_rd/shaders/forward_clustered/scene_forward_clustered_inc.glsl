@@ -351,7 +351,8 @@ implementation_data_block;
 
 struct InstanceData {
 	mat3x4 transform;
-	vec4 compressed_aabb_position_pad; // Only .xyz is used. .w is padding.
+	vec3 compressed_aabb_position_pad;
+	uint render_tag; // GeometryInstance3D.render_tag, the TAG built-in's starting value.
 	vec4 compressed_aabb_size_pad; // Only .xyz is used. .w is padding.
 	vec4 uv_scale;
 	uint flags;

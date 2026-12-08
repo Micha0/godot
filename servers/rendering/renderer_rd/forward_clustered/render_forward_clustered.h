@@ -377,6 +377,12 @@ private:
 #endif
 			}
 
+			// The fourth float of compressed_aabb_position carries the instance's render tag (a uint in the shader).
+			inline void set_render_tag(uint32_t p_render_tag) {
+				static_assert(sizeof(float) == sizeof(uint32_t));
+				memcpy(&compressed_aabb_position[3], &p_render_tag, sizeof(uint32_t));
+			}
+
 			inline void set_uv_scale(const Vector4 &p_uv_scale) {
 #ifdef REAL_T_IS_DOUBLE
 				uv_scale[0] = p_uv_scale.x;

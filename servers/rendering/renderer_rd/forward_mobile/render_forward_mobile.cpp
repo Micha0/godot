@@ -267,6 +267,14 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 		depth_buffer_id = textures.size();
 		textures.push_back(render_buffers->get_depth_texture()); // Depth buffer for resolve.
 	}
+	int tag_buffer_id = -1;
+	if (RendererSceneRenderRD::get_singleton()->is_tag_buffer_enabled()) {
+		// The TAG attachment (rendering/tag_buffer/enabled), colour attachment 1 of the scene subpass. With MSAA it isn't
+		// resolved by the pass (an integer): RendererSceneRenderRD::_render_buffers_resolve_tag takes sample 0.
+		render_buffers->ensure_tag();
+		tag_buffer_id = textures.size();
+		textures.push_back(render_buffers->get_tag_attachment(use_msaa));
+	}
 
 	// Now define our subpasses.
 	Vector<RD::FramebufferPass> passes;
@@ -284,6 +292,12 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 				if (p_resolve_depth) {
 					// Add depth resolve.
 					pass.depth_resolve_attachment = depth_buffer_id;
+				}
+			}
+			if (tag_buffer_id >= 0) {
+				pass.color_attachments.push_back(tag_buffer_id);
+				if (use_msaa) {
+					pass.resolve_attachments.push_back(RD::ATTACHMENT_UNUSED);
 				}
 			}
 			passes.push_back(pass);
@@ -311,6 +325,12 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 					pass.depth_resolve_attachment = depth_buffer_id;
 				}
 			}
+			if (tag_buffer_id >= 0) {
+				pass.color_attachments.push_back(tag_buffer_id);
+				if (use_msaa) {
+					pass.resolve_attachments.push_back(RD::ATTACHMENT_UNUSED);
+				}
+			}
 
 			passes.push_back(pass);
 
@@ -332,6 +352,9 @@ RID RenderForwardMobile::RenderBufferDataForwardMobile::get_color_fbs(Framebuffe
 			RD::FramebufferPass blit_pass;
 			blit_pass.input_attachments.push_back(color_buffer_id); // Read from our (resolved) color buffer.
 			blit_pass.color_attachments.push_back(target_buffer_id); // Write into our target buffer.
+			if (tag_buffer_id >= 0) {
+				blit_pass.preserve_attachments.push_back(tag_buffer_id); // Kept for the effects that read it.
+			}
 			// This doesn't need VRS or depth.
 			passes.push_back(blit_pass);
 
@@ -1259,7 +1282,19 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			}
 		}
 
-		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, load_color ? RD::DRAW_CLEAR_DEPTH : (RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH), c, 0.0f, 0, p_render_data->render_region, breadcrumb);
+		BitField<RD::DrawFlags> draw_flags = load_color ? RD::DRAW_CLEAR_DEPTH : (RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH);
+		if (rb_data.is_valid() && tag_buffer_enabled) {
+			// The TAG attachment starts every frame at 0, also when the colour is kept. Clear colours are indexed by the
+			// colour attachments: the colour, its resolve with MSAA, then the tag.
+			const int tag_index = use_msaa ? 2 : 1;
+			while (c.size() <= tag_index) {
+				c.push_back(Color(0, 0, 0, 0));
+			}
+			c.write[tag_index] = Color(0, 0, 0, 0);
+			draw_flags.set_flag(RD::DrawFlags(RD::DRAW_CLEAR_COLOR_0 << tag_index));
+		}
+
+		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, draw_flags, c, 0.0f, 0, p_render_data->render_region, breadcrumb);
 		RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(framebuffer);
 
 		if (copy_canvas) {
@@ -1320,6 +1355,9 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			RD::get_singleton()->draw_list_end();
 
 			// note, if MSAA is used we should get an automatic resolve of the color buffer here.
+			if (rb_data.is_valid()) {
+				_render_buffers_resolve_tag(rb);
+			}
 
 			if (use_msaa && has_depth_texture_override && !supports_depth_resolve) {
 				// We don't have a fallback for this, See PR #111322
@@ -1332,6 +1370,10 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 			RD::get_singleton()->draw_list_end();
 
 			RD::get_singleton()->draw_command_end_label(); // Render 3D Pass / Render Reflection Probe Pass
+
+			if (rb_data.is_valid() && ce_has_pre_transparent) {
+				_render_buffers_resolve_tag(rb);
+			}
 
 			// rendering effects
 			if (ce_has_pre_transparent) {
@@ -1379,6 +1421,10 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 				RD::get_singleton()->draw_list_end();
 
 				RD::get_singleton()->draw_command_end_label(); // Render Transparent Pass
+			}
+
+			if (rb_data.is_valid()) {
+				_render_buffers_resolve_tag(rb);
 			}
 		}
 	}
@@ -2155,6 +2201,7 @@ void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint
 		fill_push_constant_instance_indices(&instance_data, inst);
 
 		instance_data.set_compressed_aabb(surface_aabb);
+		instance_data.set_render_tag(inst->render_tag);
 		instance_data.set_uv_scale(uv_scale);
 
 		scene_state.curr_gpu_ptr[p_render_list][i + p_offset] = instance_data;
@@ -3229,7 +3276,7 @@ void RenderForwardMobile::_geometry_instance_update(RenderGeometryInstance *p_ge
 	ginstance->dirty_list_element.remove_from_list();
 }
 
-static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, RD::TextureSamples p_target_samples, bool p_vrs, bool p_post_pass, bool p_hdr, uint32_t p_view_count) {
+static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::DataFormat p_color_format, bool p_can_be_storage, RD::TextureSamples p_samples, RD::TextureSamples p_target_samples, bool p_vrs, bool p_post_pass, bool p_hdr, bool p_tag, uint32_t p_view_count) {
 	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
 	RD::AttachmentFormat attachment;
 
@@ -3259,11 +3306,23 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 		attachments.push_back(attachment);
 	}
 
+	int32_t resolve_attachment = 0;
 	if (multisampling) {
 		// Resolve attachment.
 		attachment.samples = RD::TEXTURE_SAMPLES_1;
 		attachment.format = p_color_format;
 		attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(true, false, p_can_be_storage);
+		resolve_attachment = attachments.size();
+		attachments.push_back(attachment);
+	}
+
+	int32_t tag_attachment = -1;
+	if (p_tag) {
+		// TAG attachment, colour attachment 1 of the scene pass.
+		attachment.samples = p_samples;
+		attachment.format = RenderSceneBuffersRD::get_tag_attachment_format();
+		attachment.usage_flags = RenderSceneBuffersRD::get_tag_usage_bits(multisampling);
+		tag_attachment = attachments.size();
 		attachments.push_back(attachment);
 	}
 
@@ -3275,7 +3334,15 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 	pass.depth_attachment = 1;
 
 	if (multisampling) {
-		pass.resolve_attachments.push_back(attachments.size() - 1);
+		pass.resolve_attachments.push_back(resolve_attachment);
+	}
+
+	if (tag_attachment >= 0) {
+		pass.color_attachments.push_back(tag_attachment);
+		if (multisampling) {
+			// An integer isn't resolved by the pass: RendererSceneRenderRD::_render_buffers_resolve_tag takes sample 0.
+			pass.resolve_attachments.push_back(RD::ATTACHMENT_UNUSED);
+		}
 	}
 
 	passes.push_back(pass);
@@ -3294,8 +3361,11 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 		attachments.push_back(attachment);
 
 		RD::FramebufferPass blit_pass;
-		blit_pass.input_attachments.push_back(multisampling ? (attachments.size() - 2) : 0);
+		blit_pass.input_attachments.push_back(resolve_attachment);
 		blit_pass.color_attachments.push_back(attachments.size() - 1);
+		if (tag_attachment >= 0) {
+			blit_pass.preserve_attachments.push_back(tag_attachment);
+		}
 		passes.push_back(blit_pass);
 	}
 
@@ -3387,7 +3457,7 @@ void RenderForwardMobile::_mesh_compile_pipelines_for_surface(const SurfacePipel
 			for (uint32_t use_hdr = hdr_start; use_hdr < hdr_iterations; use_hdr++) {
 				const RD::DataFormat buffers_color_format = use_hdr ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : _render_buffers_get_preferred_color_format();
 				pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS;
-				pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), RD::TextureSamples(p_global.target_samples), use_vrs, use_post_pass, use_hdr, 1);
+				pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), RD::TextureSamples(p_global.target_samples), use_vrs, use_post_pass, use_hdr, tag_buffer_enabled, 1);
 				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 
 				if (p_global.use_lightmaps && p_surface.can_use_lightmap) {
@@ -3399,7 +3469,7 @@ void RenderForwardMobile::_mesh_compile_pipelines_for_surface(const SurfacePipel
 					// View count is assumed to be 2 as the configuration is dependent on the viewport. It's likely a safe assumption for stereo rendering.
 					const uint32_t view_count = 2;
 					pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_COLOR_PASS_MULTIVIEW;
-					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), RD::TextureSamples(p_global.target_samples), use_vrs, use_post_pass, use_hdr, view_count);
+					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), RD::TextureSamples(p_global.target_samples), use_vrs, use_post_pass, use_hdr, tag_buffer_enabled, view_count);
 					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 
 					if (p_global.use_lightmaps && p_surface.can_use_lightmap) {
@@ -3621,6 +3691,9 @@ RenderForwardMobile::RenderForwardMobile() {
 		defines += "\n#define USE_DOUBLE_PRECISION \n";
 	}
 #endif
+	if (tag_buffer_enabled) {
+		defines += "\n#define USE_TAG_BUFFER\n";
+	}
 
 	scene_shader.init(defines);
 

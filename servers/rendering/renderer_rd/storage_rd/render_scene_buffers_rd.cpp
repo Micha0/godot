@@ -846,6 +846,47 @@ RD::DataFormat RenderSceneBuffersRD::get_velocity_format() {
 	return RD::DATA_FORMAT_R16G16_SFLOAT;
 }
 
+uint32_t RenderSceneBuffersRD::get_tag_usage_bits(bool p_msaa) {
+	// Drawn, then read by the resolve. WebGPU allows nothing else on a multisampled texture.
+	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+}
+
+void RenderSceneBuffersRD::ensure_tag() {
+	if (!has_texture(RB_SCOPE_BUFFERS, RB_TEX_TAG)) {
+		const bool msaa = msaa_3d != RSE::VIEWPORT_MSAA_DISABLED;
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_TAG, get_tag_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
+		if (msaa) {
+			// Kept (not discardable): the resolve reads it after the pass.
+			create_texture(RB_SCOPE_BUFFERS, RB_TEX_TAG_MSAA, get_tag_attachment_format(), get_tag_usage_bits(true), texture_samples, Size2i(), 0, 1, true, false);
+		} else {
+			create_texture(RB_SCOPE_BUFFERS, RB_TEX_TAG_DRAW, get_tag_attachment_format(), get_tag_usage_bits(false));
+		}
+	}
+}
+
+RID RenderSceneBuffersRD::get_tag_buffer(uint32_t p_layer) {
+	if (!has_texture(RB_SCOPE_BUFFERS, RB_TEX_TAG)) {
+		return RID();
+	}
+	return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_TAG, p_layer, 0);
+}
+
+RID RenderSceneBuffersRD::get_tag_attachment(bool p_msaa) {
+	const StringName &name = p_msaa ? RB_TEX_TAG_MSAA : RB_TEX_TAG_DRAW;
+	if (!has_texture(RB_SCOPE_BUFFERS, name)) {
+		return RID();
+	}
+	return get_texture(RB_SCOPE_BUFFERS, name);
+}
+
+RID RenderSceneBuffersRD::get_tag_attachment(bool p_msaa, uint32_t p_layer) {
+	const StringName &name = p_msaa ? RB_TEX_TAG_MSAA : RB_TEX_TAG_DRAW;
+	if (!has_texture(RB_SCOPE_BUFFERS, name)) {
+		return RID();
+	}
+	return get_texture_slice(RB_SCOPE_BUFFERS, name, p_layer, 0);
+}
+
 uint32_t RenderSceneBuffersRD::get_velocity_usage_bits(bool p_resolve, bool p_msaa, bool p_storage) {
 	return get_color_usage_bits(p_resolve, p_msaa, p_storage);
 }

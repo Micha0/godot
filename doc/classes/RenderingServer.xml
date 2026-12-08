@@ -1941,6 +1941,14 @@
 				Sets a material that will override the material for all surfaces on the mesh associated with this instance. Equivalent to [member GeometryInstance3D.material_override].
 			</description>
 		</method>
+		<method name="instance_geometry_set_render_tag">
+			<return type="void" />
+			<param index="0" name="instance" type="RID" />
+			<param index="1" name="render_tag" type="int" />
+			<description>
+				Sets the 32-bit tag the given geometry instance writes into the tag attachment. Equivalent to [member GeometryInstance3D.render_tag].
+			</description>
+		</method>
 		<method name="instance_geometry_set_shader_parameter">
 			<return type="void" />
 			<param index="0" name="instance" type="RID" />

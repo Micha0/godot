@@ -1782,6 +1782,24 @@ uint32_t RendererSceneRenderRD::get_max_elements() const {
 
 RendererSceneRenderRD::RendererSceneRenderRD() {
 	singleton = this;
+
+	tag_buffer_enabled = GLOBAL_GET("rendering/tag_buffer/enabled");
+	if (tag_buffer_enabled && !RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R32_UINT, RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT)) {
+		WARN_PRINT("rendering/tag_buffer/enabled: this device can't draw and store an R32_UINT texture; the tag buffer is off.");
+		tag_buffer_enabled = false;
+	}
+}
+
+void RendererSceneRenderRD::_render_buffers_resolve_tag(Ref<RenderSceneBuffersRD> p_render_buffers) {
+	if (!tag_buffer_enabled || p_render_buffers.is_null() || !p_render_buffers->has_tag_buffer()) {
+		return;
+	}
+	const bool msaa = p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+	RD::get_singleton()->draw_command_begin_label("Resolve TAG");
+	for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
+		resolve_effects->resolve_tag(p_render_buffers->get_tag_attachment(msaa, v), p_render_buffers->get_tag_buffer(v), p_render_buffers->get_internal_size(), msaa);
+	}
+	RD::get_singleton()->draw_command_end_label();
 }
 
 void RendererSceneRenderRD::init() {
@@ -1882,6 +1900,11 @@ void RendererSceneRenderRD::init() {
 	mfx_spatial = memnew(RendererRD::MFXSpatialEffect);
 #endif
 	resolve_effects = memnew(RendererRD::Resolve(!can_use_storage));
+	if (tag_buffer_enabled) {
+		// Compiled now rather than at the first MSAA frame, so an export's shader baker bakes it (the web compiles no
+		// shader at run time).
+		resolve_effects->tag_resolve_initialize();
+	}
 }
 
 RendererSceneRenderRD::~RendererSceneRenderRD() {

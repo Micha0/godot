@@ -1030,6 +1030,13 @@ layout(location = 1) out vec4 specular_buffer; //specular and SSS (subsurface sc
 layout(location = 0) out vec4 frag_color;
 #endif // MODE_MULTIPLE_RENDER_TARGETS
 
+#if defined(USE_TAG_BUFFER) && !defined(MODE_MULTIPLE_RENDER_TARGETS) && !defined(MODE_RENDER_MOTION_VECTORS)
+#define WRITE_TAG_BUFFER
+// The TAG attachment (rendering/tag_buffer/enabled): the TAG built-in, per pixel.
+// Drawn as the low and high 16 bits (RG16Uint: WebGPU can't multisample R32Uint), joined by Resolve::resolve_tag.
+layout(location = 1) out uvec2 tag_buffer;
+#endif
+
 #endif // RENDER DEPTH
 
 #include "../scene_forward_aa_inc.glsl"
@@ -1271,9 +1278,15 @@ void main() {
 #endif
 #endif
 
+	uint render_tag_value = instances.data[draw_call.instance_index].render_tag;
+
 	{
 #CODE : FRAGMENT
 	}
+
+#ifdef WRITE_TAG_BUFFER
+	tag_buffer = uvec2(render_tag_value & 0xFFFFu, render_tag_value >> 16u);
+#endif
 
 	// Store variables in half precision after user shader code is run.
 	hvec3 view = hvec3(view_highp);

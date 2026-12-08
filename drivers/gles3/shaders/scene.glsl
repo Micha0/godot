@@ -2299,6 +2299,9 @@ void main() {
 		model_normal_matrix = mat3(model_matrix);
 	}
 
+	// TAG: the RD renderers' tag attachment; the Compatibility renderer has none, so it is written nowhere.
+	uint render_tag_value = 0u;
+
 	{
 #CODE : FRAGMENT
 	}

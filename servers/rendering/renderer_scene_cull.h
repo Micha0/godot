@@ -467,6 +467,7 @@ public:
 		HashSet<Instance *> visibility_dependencies;
 		uint32_t visibility_dependencies_depth = 0;
 		float transparency = 0.0f;
+		uint32_t render_tag = 0;
 		Scenario *scenario = nullptr;
 		SelfList<Instance> scenario_item;
 
@@ -1043,6 +1044,7 @@ public:
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
 	virtual void instance_set_visible(RID p_instance, bool p_visible);
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
+	virtual void instance_geometry_set_render_tag(RID p_instance, uint32_t p_render_tag);
 
 	virtual void instance_teleport(RID p_instance);
 

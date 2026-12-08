@@ -3451,6 +3451,10 @@
 		<member name="rendering/textures/basis_universal/zstd_supercompression_level" type="int" setter="" getter="" default="6">
 			Specify the compression level for Basis Universal Zstandard supercompression, ranging from [code]1[/code] to [code]22[/code].
 		</member>
+		<member name="rendering/tag_buffer/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the 3D colour pass also writes a 32-bit tag per pixel into an [code]R32_UINT[/code] attachment: the [member GeometryInstance3D.render_tag] of the opaque surface in front, or what its material wrote to the [code]TAG[/code] built-in. Transparent materials keep the tag behind them unless they use [code]render_mode tag_write[/code]. With MSAA, each pixel's first sample is resolved into the single-sampled texture. A [CompositorEffect] reads it with [code]RenderSceneBuffersRD.get_texture("render_buffers", "tag")[/code], after the opaque pass and in every later callback.
+			If [code]false[/code], no tag texture exists and nothing is drawn into one. Only supported by the Forward+ and Mobile rendering methods.
+		</member>
 		<member name="rendering/textures/canvas_textures/default_texture_filter" type="int" setter="" getter="" default="1" keywords="nearest, linear">
 			The default texture filtering mode to use for [CanvasItem]s built-in texture. In shaders, this texture is accessed as [code]TEXTURE[/code].
 			[b]Note:[/b] For pixel art aesthetics, see also [member rendering/2d/snap/snap_2d_vertices_to_pixel] and [member rendering/2d/snap/snap_2d_transforms_to_pixel].

@@ -1081,6 +1081,12 @@ layout(location = 0) out vec4 frag_color;
 layout(location = 2) out vec2 motion_vector;
 #endif
 
+#if defined(USE_TAG_BUFFER) && !defined(MODE_RENDER_DEPTH)
+// The TAG attachment (rendering/tag_buffer/enabled): the TAG built-in, per pixel.
+// Drawn as the low and high 16 bits (RG16Uint: WebGPU can't multisample R32Uint), joined by Resolve::resolve_tag.
+layout(location = 3) out uvec2 tag_buffer;
+#endif
+
 #include "../scene_forward_aa_inc.glsl"
 
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
@@ -1357,9 +1363,15 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #endif
 
+	uint render_tag_value = instances.data[instance_index].render_tag;
+
 	{
 #CODE : FRAGMENT
 	}
+
+#if defined(USE_TAG_BUFFER) && !defined(MODE_RENDER_DEPTH)
+	tag_buffer = uvec2(render_tag_value & 0xFFFFu, render_tag_value >> 16u);
+#endif
 
 	float roughness = roughness_highp;
 	float metallic = metallic_highp;

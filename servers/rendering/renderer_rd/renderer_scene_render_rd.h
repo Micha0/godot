@@ -81,6 +81,14 @@ protected:
 
 	bool use_physical_light_units = false;
 
+	/* TAG ATTACHMENT */
+
+	// rendering/tag_buffer/enabled, read once at startup: every colour pass of the scene renderer carries an R32_UINT
+	// TAG attachment and every scene shader writes it. Off: nothing of it exists.
+	bool tag_buffer_enabled = false;
+	// Fills "tag" from what the pass drew (sample 0 with MSAA; the two halves joined), for the effects that read it.
+	void _render_buffers_resolve_tag(Ref<RenderSceneBuffersRD> p_render_buffers);
+
 	////////////////////////////////
 
 	virtual RendererRD::ForwardIDStorage *create_forward_id_storage() { return memnew(RendererRD::ForwardIDStorage); }
@@ -173,6 +181,7 @@ private:
 
 public:
 	static RendererSceneRenderRD *get_singleton() { return singleton; }
+	bool is_tag_buffer_enabled() const { return tag_buffer_enabled; }
 
 	/* LIGHTING */
 

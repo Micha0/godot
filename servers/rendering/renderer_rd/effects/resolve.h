@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/resolve.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/resolve_raster.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/tag_resolve.glsl.gen.h"
 
 namespace RendererRD {
 
@@ -67,6 +68,19 @@ private:
 		PipelineCacheRD pipeline;
 	} resolve_raster;
 
+	// The TAG attachment's resolve (rendering/tag_buffer/enabled): compiled only when the tag buffer is on (at
+	// startup, so the shader baker sees it).
+	enum TagResolveMode {
+		TAG_RESOLVE_SINGLE, // The halves joined.
+		TAG_RESOLVE_MSAA, // Sample 0, the halves joined.
+		TAG_RESOLVE_MAX
+	};
+	struct TagResolveShader {
+		TagResolveShaderRD shader;
+		RID shader_version;
+		RID pipelines[TAG_RESOLVE_MAX];
+	} tag_resolve;
+
 public:
 	Resolve(bool p_prefer_raster_effects);
 	~Resolve();
@@ -74,6 +88,10 @@ public:
 	void resolve_gi(RID p_source_depth, RID p_source_normal_roughness, RID p_source_voxel_gi, RID p_dest_depth, RID p_dest_normal_roughness, RID p_dest_voxel_gi, Vector2i p_screen_size, int p_samples);
 	void resolve_depth(RID p_source_depth, RID p_dest_depth, Vector2i p_screen_size, int p_samples);
 	void resolve_depth_raster(RID p_source_rd_texture, RID p_dest_framebuffer, int p_samples);
+	// Fills an R32_UINT storage texture from the RG16_UINT TAG attachment: the two 16-bit halves joined, of sample 0
+	// when it is multisampled.
+	void resolve_tag(RID p_source_tag, RID p_dest_tag, Vector2i p_screen_size, bool p_msaa);
+	void tag_resolve_initialize();
 };
 
 } // namespace RendererRD
